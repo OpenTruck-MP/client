@@ -435,6 +435,15 @@ static void banner(ImU32 tint, const char *icon, const char *title, const char *
     ImGui::Dummy(scaled_vec(0, 2));
 }
 
+// Small rounded label at x on a server card. Returns its width.
+static float card_chip(ImDrawList *draw, ImVec2 pos, const char *text, ImU32 fill, ImU32 color) {
+    const ui_fonts &fonts = ui_font();
+    float width = text_size(fonts.semibold, 12, text).x + scaled(14);
+    draw->AddRectFilled(pos, pos + ImVec2(width, scaled(18)), fill, scaled(9));
+    text_at(draw, fonts.semibold, 12, pos + scaled_vec(7, 2), color, text);
+    return width;
+}
+
 static void server_card(const menu_snapshot &snap, const servers::entry &entry, int index, bool can_join, int *context_index) {
     const ui_fonts &fonts = ui_font();
     ImDrawList *draw = ImGui::GetWindowDrawList();
@@ -526,17 +535,24 @@ static void server_card(const menu_snapshot &snap, const servers::entry &entry, 
     }
     ImGui::PopID();
 
-    // left: name, region chip, description
+    // left: name, tag and region chips, description
     float text_x = pos.x + scaled(46), max_w = x_players - text_x - scaled(16);
     const char *title = entry_title(entry);
-    text_fit(draw, fonts.semibold, 19, ImVec2(text_x, pos.y + scaled(14)), ui_col::TEXT, title, max_w);
-    float chip_x = text_x + text_size(fonts.semibold, 19, title).x + scaled(10);
-    if (entry.region[0] && chip_x + scaled(60) < text_x + max_w) {
-        ImVec2 region_size = text_size(fonts.semibold, 12, entry.region);
-        ImVec2 chip_min(chip_x, pos.y + scaled(17)), chip_max(chip_x + region_size.x + scaled(14), pos.y + scaled(35));
-        draw->AddRectFilled(chip_min, chip_max, alpha(ui_col::ACCENT, 0.19f), scaled(9));
-        text_at(draw, fonts.semibold, 12, chip_min + scaled_vec(7, 2), ui_col::ACCENT_HI, entry.region);
+    float title_w = max_w - (entry.tag != servers::TAG_NONE ? scaled(70) : 0);  // a long name never pushes the tag out
+    text_fit(draw, fonts.semibold, 19, ImVec2(text_x, pos.y + scaled(14)), ui_col::TEXT, title, title_w);
+    float shown_w = text_size(fonts.semibold, 19, title).x;
+    float chip_x = text_x + (shown_w < title_w ? shown_w : title_w) + scaled(10);
+    if (entry.tag != servers::TAG_NONE) {
+        bool official = entry.tag == servers::TAG_OFFICIAL;
+        ImVec2 chip(chip_x, pos.y + scaled(17));
+        float chip_w = card_chip(draw, chip, official ? "Official" : "Verified", official ? ui_col::ACCENT : alpha(ui_col::GOOD, 0.19f),
+                                 official ? ui_col::BG : ui_col::GOOD);
+        if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(chip, chip + ImVec2(chip_w, scaled(18))))
+            ImGui::SetTooltip(official ? "Run by the opentruck team" : "Run by someone we trust");
+        chip_x += chip_w + scaled(6);
     }
+    if (entry.region[0] && chip_x + scaled(60) < text_x + max_w)
+        card_chip(draw, ImVec2(chip_x, pos.y + scaled(17)), entry.region, alpha(ui_col::ACCENT, 0.19f), ui_col::ACCENT_HI);
     if (entry.desc[0]) {
         text_fit(draw, fonts.regular, 15, ImVec2(text_x, pos.y + scaled(42)), ui_col::MUTED, entry.desc, max_w);
     } else {

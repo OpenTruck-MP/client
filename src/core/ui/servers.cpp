@@ -165,6 +165,15 @@ static bool parse_server(json_reader &json, entry *out) {
             if (!read_string(json, out->region, sizeof out->region)) return false;
         } else if (!strcmp(key, "description")) {
             if (!read_string(json, out->desc, sizeof out->desc)) return false;
+        } else if (!strcmp(key, "tag")) {
+            char tag[16] = "";
+            skip_space(json);
+            if (json.pos < json.end && *json.pos != '"') {  // not a string: no tag, keep the server
+                if (!skip_value(json)) return false;
+            } else if (!read_string(json, tag, sizeof tag)) {
+                return false;
+            }
+            out->tag = !strcmp(tag, "official") ? TAG_OFFICIAL : !strcmp(tag, "verified") ? TAG_VERIFIED : TAG_NONE;
         } else if (!strcmp(key, "port")) {
             if (read_number(json, &number) && number > 0 && number < 65536) out->port = (uint16_t)number;
         } else if (!skip_value(json)) {

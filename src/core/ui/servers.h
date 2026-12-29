@@ -5,7 +5,8 @@
 // List: config.ini `server_list = <http(s) URL or file path>`, else https://client.opentruck.xyz/servers.json. The last good
 // download is kept in servers_cache.json and used when the URL can't be reached. Format (unknown keys are ignored):
 //   { "servers": [ { "name": "Home US West", "host": "1.2.3.4", "port": 42870,
-//                    "region": "US West", "description": "Freeroam, no AI traffic" } ] }
+//                    "region": "US West", "description": "Freeroam, no AI traffic", "tag": "official" } ] }
+// tag: "official" (we run it) or "verified" (someone we trust runs it), shown as a badge. It only comes from the list.
 // Favourites: favorites.txt, one `host port` per line (added from the UI).
 #pragma once
 #include <stdint.h>
@@ -16,6 +17,7 @@
 namespace servers {
 
 enum : uint8_t { Q_WAIT, Q_ONLINE, Q_NO_ANSWER, Q_BAD_HOST };
+enum : uint8_t { TAG_NONE, TAG_OFFICIAL, TAG_VERIFIED };
 enum : uint8_t { L_NONE, L_LOADING, L_OK, L_CACHED, L_FAILED };
 
 struct entry {
@@ -25,6 +27,7 @@ struct entry {
     char host[64];
     uint16_t port;
     bool listed, favorite;
+    uint8_t tag;            // TAG_*, from the list
     uint8_t state;          // Q_*
     uint8_t players, max_players;
     uint16_t proto;         // == otp::VERSION to be joinable
