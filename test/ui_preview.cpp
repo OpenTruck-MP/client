@@ -1,0 +1,246 @@
+// Offline preview of the in-game UI (docs/14): runs the core's real ui/menu/servers code against stub net data, renders a few
+// frames offscreen with D3D11 and writes a PNG. No game needed, so the panel can be checked while ATS is busy.
+//
+//   ui_preview.exe <out.png> [page 0|1|2|3] [width height] [mouse_x mouse_y] [connected 0|1]
+//   page 8 = driving (UI closed) with chat lines, page 9 = chat typing mode (the chat key)
+//
+// Data dir: build\client\ui_preview\ (made on first run; put a servers.json there, or it copies the one from
+// %LOCALAPPDATA%\opentruck). The server browser pings the listed servers for real.
+#include <windows.h>
+#include <d3d11.h>
+#include <wincodec.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+
+#include "imgui.h"
+#include "backends/imgui_impl_dx11.h"
+#include "../src/core/ui/ui.h"
+#include "../src/core/ui/menu.h"
+#include "../src/core/net/net.h"
+#include "../src/core/net/chat.h"
+#include "../src/core/ui/chat_ui.h"
+#include "shared/otp.h"
+
+// ---- stubs for what the UI reads from the rest of the core ----
+static bool g_connected = true;
+namespace net {
+bool active() { return g_connected; }
+uint16_t my_id() { return g_connected ? 2 : 0; }
+const char *status_text() { return g_connected ? "joined 192.0.2.10:42870 as player 2" : "offline"; }
+int remotes(uint16_t *ids, int max) {
+    if (!g_connected) return 0;
+    static const uint16_t remote_ids[] = {1, 3, 4, 7};
+    int count = max < 4 ? max : 4;
+    memcpy(ids, remote_ids, count * sizeof remote_ids[0]);
+    return count;
+}
+const char *remote_name(uint16_t id) {
+    switch (id) {
+    case 1: return "AirplaneGobrr";
+    case 3: return "Hauler_Jim";
+    case 4: return "night_owl";
+    default: return "Ziggy";
+    }
+}
+bool removed(removal *) { return false; }
+chat_handler g_chat_handler;
+void set_chat_handler(chat_handler handler) { g_chat_handler = handler; }
+bool send_chat(const void *, int) { return g_connected; }
+bool get_persist(persist *out) {
+    if (!g_connected) return false;
+    memset(out, 0, sizeof *out);
+    strcpy(out->host, "192.0.2.10");
+    out->port = 42870;
+    strcpy(out->name, "Player2");
+    return true;
+}
+}  // namespace net
+bool nametags_enabled() { return true; }
+
+static void log_line(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    vprintf(fmt, args);
+    va_end(args);
+    putchar('\n');
+}
+static void run_cmd(const ot_state *, char *line) { printf("[preview] command: %s\n", line); }
+static void host_request_mode(int mode) { printf("[preview] ui mode request %d\n", mode); }
+static void host_chat_key(int) {}
+
+// Sample chat lines through the real CHAT_MSG parser (net/chat.cpp).
+static void fake_chat(uint8_t kind, uint16_t from, uint16_t to, const char *name, const char *role, uint32_t role_rgb,
+                      uint32_t name_rgb, const char *text) {
+    static uint32_t mid = 1;
+    otp::chat_msg_body head = {mid++, kind, to, role_rgb, name_rgb, (uint8_t)strlen(name), (uint8_t)strlen(role),
+                               (uint8_t)strlen(text)};
+    uint8_t body[600];
+    memcpy(body, &head, sizeof head);
+    memcpy(body + sizeof head, name, head.name_len);
+    memcpy(body + sizeof head + head.name_len, role, head.role_len);
+    memcpy(body + sizeof head + head.name_len + head.role_len, text, head.text_len);
+    net::g_chat_handler(otp::CHAT_MSG, from, body, (int)(sizeof head + head.name_len + head.role_len + head.text_len));
+}
+
+static bool save_png(const wchar_t *path, const uint8_t *bgra, UINT width, UINT height, UINT pitch) {
+    IWICImagingFactory *factory = nullptr;
+    IWICStream *stream = nullptr;
+    IWICBitmapEncoder *encoder = nullptr;
+    IWICBitmapFrameEncode *frame = nullptr;
+    bool ok = SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) &&
+              SUCCEEDED(factory->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(path, GENERIC_WRITE)) &&
+              SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) &&
+              SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache)) && SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) &&
+              SUCCEEDED(frame->Initialize(nullptr)) && SUCCEEDED(frame->SetSize(width, height));
+    WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+    ok = ok && SUCCEEDED(frame->SetPixelFormat(&format)) && SUCCEEDED(frame->WritePixels(height, pitch, pitch * height, (BYTE *)bgra)) &&
+         SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
+    if (frame) frame->Release();
+    if (encoder) encoder->Release();
+    if (stream) stream->Release();
+    if (factory) factory->Release();
+    return ok;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 2) {
+        printf("usage: ui_preview <out.png> [page] [w h] [mx my] [connected]\n");
+        return 1;
+    }
+    int page = argc > 2 ? atoi(argv[2]) : 0;
+    int width = argc > 4 ? atoi(argv[3]) : 1920, height = argc > 4 ? atoi(argv[4]) : 1080;
+    float mouse_x = argc > 6 ? (float)atof(argv[5]) : -1, mouse_y = argc > 6 ? (float)atof(argv[6]) : -1;
+    g_connected = argc > 7 ? atoi(argv[7]) != 0 : true;
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+
+    // data dir next to the exe's build folder
+    char exe[MAX_PATH], dir[MAX_PATH];
+    GetModuleFileNameA(nullptr, exe, MAX_PATH);
+    *strrchr(exe, '\\') = 0;
+    snprintf(dir, sizeof dir, "%s\\..\\ui_preview\\", exe);
+    CreateDirectoryA(dir, nullptr);
+    char servers_json[MAX_PATH], source[MAX_PATH];
+    snprintf(servers_json, sizeof servers_json, "%sservers.json", dir);
+    if (GetFileAttributesA(servers_json) == INVALID_FILE_ATTRIBUTES) {
+        ExpandEnvironmentStringsA("%LOCALAPPDATA%\\opentruck\\servers.json", source, MAX_PATH);
+        CopyFileA(source, servers_json, TRUE);
+    }
+
+    ID3D11Device *device;
+    ID3D11DeviceContext *context;
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context)) &&
+        FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context))) {
+        printf("no D3D11 device\n");
+        return 1;
+    }
+    D3D11_TEXTURE2D_DESC desc = {};
+    desc.Width = width;
+    desc.Height = height;
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    ID3D11Texture2D *render_target, *staging;
+    device->CreateTexture2D(&desc, nullptr, &render_target);
+    desc.BindFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    device->CreateTexture2D(&desc, nullptr, &staging);
+    ID3D11RenderTargetView *rtv;
+    device->CreateRenderTargetView(render_target, nullptr, &rtv);
+
+    // same setup as the host (host.cpp ui_setup)
+    ImGui::CreateContext();
+    ImGuiIO &io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    char font[MAX_PATH];
+    GetWindowsDirectoryA(font, MAX_PATH);
+    strcat_s(font, "\\Fonts\\segoeui.ttf");
+    if (!io.Fonts->AddFontFromFileTTF(font, 18.0f)) io.Fonts->AddFontDefault();
+    ImGui::StyleColorsDark();
+    ImGui_ImplDX11_Init(device, context);
+
+    ot_host host = {sizeof host, OT_API_VERSION, log_line, dir, host_request_mode, host_chat_key};
+    ui_init(&host);
+    chat::init(&host);
+    chat_ui_init();
+    const uint32_t D = otp::NAME_RGB_DEFAULT;
+    fake_chat(otp::CK_SERVER, 0, 0, "", "", 0xffffff, D, "Welcome to Airplane LAN! Be nice, drive safe.");
+    fake_chat(otp::CK_PLAYER, 1, 0, "AirplaneGobrr", "Admin", 0xff4040, 0xffd0d0, "anyone heading to Phoenix?");
+    fake_chat(otp::CK_PLAYER, 3, 0, "Hauler_Jim", "", 0xffffff, D, "yeah, leaving Tucson now with a reefer");
+    fake_chat(otp::CK_PLAYER, 4, 0, "night_owl", "Trucker", 0x40c0ff, D,
+              "careful on the I-10, there's a jam near the junction and it's raining hard there right now, slow down");
+    fake_chat(otp::CK_PRIVATE, 1, 2, "AirplaneGobrr", "Admin", 0xff4040, 0xffd0d0, "wanna convoy?");
+    fake_chat(otp::CK_PRIVATE, 2, 1, "Player2", "", 0xffffff, D, "sure, wait at the truck stop");
+    fake_chat(otp::CK_SYSTEM, 0, 0, "", "", 0xffffff, D, "Unknown command /tp. /help lists the commands.");
+    fake_chat(otp::CK_PLAYER, 7, 0, "Ziggy", "", 0xffffff, D, "\xc3\xa9t\xc3\xa9 \xe2\x82\xac 42 \xe2\x9c\x93");
+    static const char *const sample_lines[] = {"[core] init (build preview)",
+                                               "[core] cmd: net status",
+                                               "[core] net: joined as #3, 2 remote(s)",
+                                               "[core] cmd: spawnx",
+                                               "[core] unknown command",
+                                               "[core] cmd: help",
+                                               "[core] commands (same as cmd.txt):",
+                                               "  ping | pos | build | threads | info | local | config | config reload"};
+    for (const char *line : sample_lines) console_push(line);  // sample lines for the Console page
+    menu_debug_page(page >= 8 ? 0 : page);
+    ot_state state = {};
+    state.size = sizeof state;
+    ot_ui_ctx ui_ctx = {};
+    ui_ctx.imgui_ctx = ImGui::GetCurrentContext();
+    ImGui::GetAllocatorFunctions((ImGuiMemAllocFunc *)&ui_ctx.alloc_fn, (ImGuiMemFreeFunc *)&ui_ctx.free_fn, &ui_ctx.alloc_user);
+    ui_ctx.screen_w = (float)width;
+    ui_ctx.screen_h = (float)height;
+    ui_ctx.ui_open = page != 8;
+    ui_ctx.ui_mode = page == 8 ? OT_UI_CLOSED : page == 9 ? OT_UI_CHAT : OT_UI_PANEL;
+
+    const int frames = 40;  // ~3 s: the list loads and the first ping round finishes
+    for (int i = 0; i < frames; i++) {
+        state.frame++;
+        state.time_s += 0.08;
+        ui_frame(&state, run_cmd);
+        io.DisplaySize = ImVec2((float)width, (float)height);
+        io.DeltaTime = 0.08f;
+        io.AddMousePosEvent(mouse_x, mouse_y);
+        ImGui_ImplDX11_NewFrame();
+        ImGui::NewFrame();
+        // a stand-in for the game behind the panel
+        ImDrawList *background = ImGui::GetBackgroundDrawList();
+        background->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2((float)width, (float)height), IM_COL32(90, 120, 150, 255),
+                                            IM_COL32(110, 130, 150, 255), IM_COL32(60, 60, 55, 255), IM_COL32(50, 50, 45, 255));
+        ui_draw(&ui_ctx);
+        ImGui::Render();
+        float clear[4] = {0, 0, 0, 1};
+        context->ClearRenderTargetView(rtv, clear);
+        context->OMSetRenderTargets(1, &rtv, nullptr);
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        Sleep(80);
+    }
+
+    context->CopyResource(staging, render_target);
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped);
+    uint8_t *pixels = (uint8_t *)malloc((size_t)mapped.RowPitch * height);
+    memcpy(pixels, mapped.pData, (size_t)mapped.RowPitch * height);
+    context->Unmap(staging, 0);
+    for (int y = 0; y < height; y++) {  // RGBA -> BGRA
+        for (int x = 0; x < width; x++) {
+            uint8_t *pixel = pixels + (size_t)y * mapped.RowPitch + x * 4;
+            uint8_t red = pixel[0];
+            pixel[0] = pixel[2];
+            pixel[2] = red;
+        }
+    }
+    wchar_t out[MAX_PATH];
+    MultiByteToWideChar(CP_UTF8, 0, argv[1], -1, out, MAX_PATH);
+    bool ok = save_png(out, pixels, width, height, mapped.RowPitch);
+    printf("[preview] %s %s\n", ok ? "wrote" : "FAILED to write", argv[1]);
+
+    ui_shutdown();
+    ImGui_ImplDX11_Shutdown();
+    ImGui::DestroyContext();
+    return ok ? 0 : 1;
+}

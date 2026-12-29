@@ -1,0 +1,6 @@
+// Generated into the build folder by CMake (configure_file): the payload paths are absolute.
+#include "setup_res.h"
+
+IDR_PLUGIN RCDATA "@OT_SETUP_PAYLOAD@/opentruck.dll"
+IDR_CORE RCDATA "@OT_SETUP_PAYLOAD@/opentruck_core.dll"
+IDR_CONFIG RCDATA "@OT_SETUP_PAYLOAD@/config.ini"

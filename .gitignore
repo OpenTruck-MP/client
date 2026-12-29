@@ -1,0 +1,10 @@
+# build output and fetched libraries
+build/
+third_party/
+
+*.dll
+*.exe
+*.pdb
+*.key
+__pycache__/
+*.pyc

@@ -1,0 +1,2 @@
+# opentruck release public key (docs/16). The client only installs updates signed with the matching secret key.
+f8a90a7876499b4d34c3f9559b64503af16b65ecbfd518a7560a4d09a764c5c2
