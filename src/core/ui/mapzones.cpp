@@ -17,14 +17,17 @@ static zones_state g_zones;             // game thread
 static ui_shared<zone_list> g_shared;
 static volatile bool g_on = true;
 
+static void check_visit() {
+    net::persist session = {};
+    if (g_zones.tick(net::get_persist(&session) ? session.nonce : 0)) g_shared.publish(g_zones.now);
+}
 static void on_zones(const uint8_t *body, int body_len) {
+    check_visit();
     if (!g_zones.take(body, body_len)) return;
     g_host->log("[mapzones] %d zone(s) from the server", g_zones.now.count);
     g_shared.publish(g_zones.now);
 }
-void mapzones_frame() {
-    if (g_zones.tick(net::active(), net::my_id())) g_shared.publish(g_zones.now);
-}
+void mapzones_frame() { check_visit(); }
 
 // ---- render thread ----
 constexpr float NEAR_PART = 0.02f;  // of the middle's w: closer to the camera than this is cut off

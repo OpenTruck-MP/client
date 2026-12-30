@@ -40,7 +40,7 @@ static float area(const std::vector<point> &p) {
 }
 
 int main() {
-    s.tick(true, 3);
+    s.tick(77);
     check(take(page(1, 0, 1, {zone("depot", 10, 50, 0, otp::ZF_GHOST), zone("yard", 20, 60, 4)})) && s.now.count == 2, "a list of one page");
     auto &depot = s.now.zones[0], &yard = s.now.zones[1];
     check(!strcmp(depot.name, "depot") && depot.ghost && !depot.corners && depot.x == 10 && depot.z == 2 && depot.r == 50, "the circle's values");
@@ -64,11 +64,11 @@ int main() {
     std::vector<std::string> many(100, zone("m", 1, 20));
     check(!take(page(8, 0, 3, many)) && !take(page(8, 1, 3, many)) && !take(page(8, 2, 3, many)) && s.now.count == 2, "more than 200 zones: ignored");
     check(take(page(9, 0, 1, {zone("a\n%s\x01", 1, 20)})) && !strcmp(s.now.zones[0].name, "a?%s?"), "odd letters in a name");
-    check(!s.tick(true, 0) && !s.tick(true, 3) && s.now.count == 1, "a short dropout keeps them");
-    check(s.tick(true, 4) && !s.now.count, "another visit starts without");
+    check(!s.tick(77) && s.now.count == 1, "they stay during the visit");
+    check(s.tick(78) && !s.now.count, "another server starts without");
     check(take(page(9, 0, 1, {zone("a", 1, 20)})) && take(page(10, 0, 1, {})) && !s.now.count, "an empty list");
     take(page(11, 0, 1, {zone("a", 1, 20)}));
-    check(s.tick(false, 0) && !s.now.count && !s.tick(false, 0), "over when we disconnect");
+    check(s.tick(0) && !s.now.count && !s.tick(0), "over when we disconnect");
 
     std::vector<point> box = {{0, 0}, {10, 0}, {10, 10}, {0, 10}};
     cut_shape(box, [](const point &p) { return p.x - 4; });

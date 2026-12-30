@@ -20,7 +20,7 @@ struct zone_list {
 
 struct zones_state {
     zone_list now;      // what counts
-    uint16_t id = 0;    // our player id, 0 = not joined
+    uint32_t visit = 0; // the session's nonce. Not the player id: that is often 1 on two servers in a row
 
     // One page. True = `now` changed. A broken page is ignored, a list counts once all its pages are here.
     bool take(const uint8_t *body, int len) {
@@ -55,11 +55,10 @@ struct zones_state {
         loading_ = false;
         return true;
     }
-    // Every frame. A server without zones never says so, so they end with the visit.
-    bool tick(bool active, uint16_t my_id) {
-        bool over = !active || (my_id && id && my_id != id);
-        if (my_id) id = my_id;
-        if (!active) id = 0;
+    // Every frame and before each page. 0 = not on a server. A server without zones never says so, so they end with the visit.
+    bool tick(uint32_t nonce) {
+        bool over = nonce != visit;
+        visit = nonce;
         return over && clear();
     }
     bool clear() {
