@@ -27,4 +27,5 @@ void mapzones_init(const ot_host *host);
 void mapzones_shutdown();
 void mapzones_frame();                         // game thread: the list ends with the visit
 void mapzones_draw(const map_canvas &canvas);  // render thread, inside the map's clip rect
+int mapzones_limit(double x, double z);        // game thread: the lowest speed limit there in km/h, 0 = none
 void mapzones_cmd(const char *args);           // `mapdots zones [on|off]`

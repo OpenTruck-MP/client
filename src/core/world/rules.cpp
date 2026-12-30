@@ -11,6 +11,7 @@
 #include "../net/chat.h"
 #include "../net/net.h"
 #include "../plugins/plugins.h"
+#include "../ui/mapzones.h"
 #include "rules_state.h"
 #include "traffic.h"
 
@@ -43,6 +44,7 @@ constexpr float FUEL_STEP = 0.02f;  // driving takes far less than this per fram
 
 static rules_state g_rules;
 static limit_notice g_limit_notice;
+static int g_zone_limit;  // where the truck is (docs/04 "Host zones"), 0 = none
 static double g_now;
 static ULONGLONG g_next_hold;
 static void *g_capped_slot;       // the player's slot whose cap we changed
@@ -131,10 +133,15 @@ static void hold_fuel(bool on) {  // every frame. Filling up counts, using it up
         g_fuel_unit = nullptr;
     }
 }
+// The lowest of the server's limit and the zone's. A zone also counts when the server says "no limiter"
+static int speed_limit() {
+    int rule = g_rules.value[otp::RULE_SPEED_LIMIT];
+    return g_zone_limit && (rule <= 0 || g_zone_limit < rule) ? g_zone_limit : rule;
+}
 static void apply() {
-    int limit = g_rules.value[otp::RULE_SPEED_LIMIT];
+    int limit = speed_limit();
     for (auto &s : g_switches) {
-        int value = g_rules.value[s.rule];
+        int value = s.rule == otp::RULE_SPEED_LIMIT ? limit : g_rules.value[s.rule];
         hold(s, s.rule == otp::RULE_SPEED_LIMIT && value > 0 ? 1 : value);
     }
     hold_cap(limit);
@@ -171,20 +178,26 @@ void rules_frame(const ot_state *s) {
     g_now = s->time_s;
     if (g_rules.tick(net::active(), net::my_id(), g_now)) changed();
     hold_fuel(g_rules.value[otp::RULE_FUEL] == 0);
-    int limit = g_rules.value[otp::RULE_SPEED_LIMIT];
+    int limit = speed_limit();
     if (g_limit_notice.tick(limit, fabs(s->speed) * 3.6, g_now)) {
         char text[100];
-        snprintf(text, sizeof text, "This server limits trucks to %d km/h (%.0f mph)", limit, limit / 1.609344);
+        bool zone = limit != g_rules.value[otp::RULE_SPEED_LIMIT];
+        snprintf(text, sizeof text, zone ? "The speed limit in this zone is %d km/h (%.0f mph)" : "This server limits trucks to %d km/h (%.0f mph)", limit, limit / 1.609344);
         hud_notice(text, 6);
     }
     ULONGLONG now = GetTickCount64();
     if (now < g_next_hold) return;
     g_next_hold = now + 250;
+    int zone = net::my_id() ? mapzones_limit(s->x, s->z) : g_zone_limit;  // a short dropout changes nothing
+    if (!net::active()) zone = 0;
+    if (zone != g_zone_limit) g_host->log("[rules] zone speed limit %d km/h", zone);
+    g_zone_limit = zone;
     apply();
 }
 void rules_shutdown() {  // the next core gets the rules again within 5 s
     net::set_rules_handler(nullptr);
     g_rules.clear();
+    g_zone_limit = 0;
     apply();
 }
 void cmd_rules() {
@@ -199,6 +212,6 @@ void cmd_rules() {
     }
     void *ctrl = build_ok() ? game_ctrl() : nullptr;
     void *slot = ctrl ? field<void *>(ctrl, CTRL_LOCAL_SLOT) : nullptr;
-    if (slot) g_host->log("[rules] limiter speed %.1f km/h%s", field<float>(slot, SLOT_LIMITER_KMH), g_capped_slot ? " (from the server)" : "");
+    if (slot) g_host->log("[rules] limiter speed %.1f km/h%s", field<float>(slot, SLOT_LIMITER_KMH), g_capped_slot ? " (ours)" : "");
     if (g_fuel_unit) g_host->log("[rules] fuel held at %.1f%%", 100 * g_fuel);
 }

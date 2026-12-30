@@ -12,9 +12,9 @@ static void check(bool ok, const char *what) {
     fails += !ok;
 }
 template <class T> static void put(std::string &out, const T &v) { out.append((const char *)&v, sizeof v); }
-static std::string zone(const char *name, float x, float r, int corners = 0, uint8_t flags = 0, int extra = 0) {
+static std::string zone(const char *name, float x, float r, int corners = 0, uint8_t flags = 0, int extra = 0, int limit = 0) {
     std::string one;
-    put(one, otp::zone_entry{flags, (uint8_t)strlen(name), (uint8_t)corners, x, 2, r});
+    put(one, otp::zone_entry{flags, (uint8_t)strlen(name), (uint8_t)corners, (uint8_t)limit, x, 2, r});
     one += name;
     for (int i = 0; i < corners; i++) put(one, x + i), put(one, 5.0f * i);
     one.append(extra, 'x');
@@ -69,6 +69,17 @@ int main() {
     check(take(page(9, 0, 1, {zone("a", 1, 20)})) && take(page(10, 0, 1, {})) && !s.now.count, "an empty list");
     take(page(11, 0, 1, {zone("a", 1, 20)}));
     check(s.tick(0) && !s.now.count && !s.tick(0), "over when we disconnect");
+
+    s.tick(79);
+    zone_list &l = s.now;
+    take(page(12, 0, 1, {zone("big", 0, 1000, 0, 0, 0, 80), zone("small", 0, 100, 0, 0, 0, 30), zone("free", 5000, 100), zone("odd", 9000, 100, 0, 0, 0, 7)}));
+    check(l.limit_at(0, 2, 0) == 30 && l.limit_at(500, 2, 0) == 80 && !l.limit_at(1500, 2, 0) && !l.limit_at(5000, 2, 0) && !l.limit_at(9000, 2, 0), "speed limits: the lowest one counts, a wrong one is none");
+    check(l.limit_at(101, 2, 30) == 30 && l.limit_at(101, 2, 80) == 80 && l.limit_at(103, 2, 30) == 80, "a zone ends 2 m past its edge");
+    map_zone hall = {};
+    float spots[6][2] = {{0, 0}, {100, 0}, {100, 20}, {20, 20}, {20, 100}, {0, 100}};
+    hall.corners = 6, hall.x = hall.z = 50, hall.r = 71;
+    memcpy(hall.corner, spots, sizeof spots);
+    check(hall.holds(90, 10, 0) && hall.holds(10, 90, 0) && !hall.holds(60, 60, 0) && !hall.holds(21, 60, 0) && hall.holds(21, 60, 2) && !hall.holds(200, 10, 2), "inside a zone with corners");
 
     std::vector<point> box = {{0, 0}, {10, 0}, {10, 10}, {0, 10}};
     cut_shape(box, [](const point &p) { return p.x - 4; });

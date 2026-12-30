@@ -10,12 +10,36 @@ struct map_zone {
     char name[otp::MAX_ZONE_NAME + 1];
     bool ghost;
     uint8_t corners;  // 0 = a circle
+    uint8_t limit_kmh;  // 0 = none
     float x, z, r;    // the circle, or one around all corners
     float corner[otp::MAX_ZONE_CORNERS][2];
+
+    bool holds(double px, double pz, double margin) const {  // like the server's zone_shape.h
+        double middle = hypot(px - x, pz - z);
+        if (!corners || middle > r + margin) return middle <= r + margin;
+        bool in = false;
+        for (int i = 0, j = corners - 1; i < corners; j = i++) {
+            double ax = corner[i][0], az = corner[i][1], bx = corner[j][0], bz = corner[j][1], ex = bx - ax, ez = bz - az;
+            if ((az > pz) != (bz > pz) && px < ex * (pz - az) / ez + ax) in = !in;
+            double len2 = ex * ex + ez * ez, t = len2 > 0 ? fmin(1, fmax(0, ((px - ax) * ex + (pz - az) * ez) / len2)) : 0;
+            if (margin > 0 && hypot(px - ax - ex * t, pz - az - ez * t) <= margin) return true;
+        }
+        return in;
+    }
 };
 struct zone_list {
     int count = 0;
     map_zone zones[otp::MAX_ZONES];
+
+    // The lowest speed limit at this place, 0 = none. `last` = what it said before: that zone ends 2 m later, so its edge doesn't flicker.
+    int limit_at(double x, double z, int last) const {
+        int lowest = 0;
+        for (int i = 0; i < count; i++) {
+            int limit = zones[i].limit_kmh;
+            if (limit && (!lowest || limit < lowest) && zones[i].holds(x, z, limit == last ? 2 : 0)) lowest = limit;
+        }
+        return lowest;
+    }
 };
 
 struct zones_state {
@@ -86,6 +110,7 @@ private:
         }
         zone.ghost = entry.flags & otp::ZF_GHOST;
         zone.corners = entry.corners;
+        zone.limit_kmh = entry.limit_kmh >= 20 && entry.limit_kmh <= 200 ? entry.limit_kmh : 0;
         zone.x = entry.x, zone.z = entry.z, zone.r = entry.r;
         memcpy(zone.corner, at + sizeof entry + entry.name_len, corner_bytes);
         for (int i = 0; i < entry.corners; i++)

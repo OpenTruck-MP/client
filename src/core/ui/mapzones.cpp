@@ -2,6 +2,7 @@
 // zones in their own colour like on the website, names on the world map.
 #include <windows.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 #include <vector>
 
@@ -28,6 +29,10 @@ static void on_zones(const uint8_t *body, int body_len) {
     g_shared.publish(g_zones.now);
 }
 void mapzones_frame() { check_visit(); }
+int mapzones_limit(double x, double z) {
+    static int s_last;
+    return s_last = g_zones.now.limit_at(x, z, s_last);
+}
 
 // ---- render thread ----
 constexpr float NEAR_PART = 0.02f;  // of the middle's w: closer to the camera than this is cut off
@@ -84,10 +89,13 @@ static void draw_zone(const map_canvas &c, const map_zone &zone, float middle_w)
     ImVec2 at = map_to_screen(c, middle);
     ImFont *font = ImGui::GetFont();
     float size = ImGui::GetFontSize() * 0.85f;
-    ImVec2 text = font->CalcTextSizeA(size, FLT_MAX, 0.0f, zone.name);
+    char label[64];
+    if (zone.limit_kmh) snprintf(label, sizeof label, "%s, %d km/h (%.0f mph)", zone.name, zone.limit_kmh, zone.limit_kmh / 1.609344);
+    else snprintf(label, sizeof label, "%s", zone.name);
+    ImVec2 text = font->CalcTextSizeA(size, FLT_MAX, 0.0f, label);
     ImVec2 pos(floorf(at.x - text.x * 0.5f), floorf(at.y - text.y * 0.5f));
-    c.draw->AddText(font, size, ImVec2(pos.x + 1, pos.y + 1), IM_COL32(0, 0, 0, 220), zone.name);
-    c.draw->AddText(font, size, pos, rgb | (ImU32)255 << IM_COL32_A_SHIFT, zone.name);
+    c.draw->AddText(font, size, ImVec2(pos.x + 1, pos.y + 1), IM_COL32(0, 0, 0, 220), label);
+    c.draw->AddText(font, size, pos, rgb | (ImU32)255 << IM_COL32_A_SHIFT, label);
 }
 
 void mapzones_draw(const map_canvas &canvas) {
@@ -108,7 +116,7 @@ void mapzones_cmd(const char *args) {
     g_host->log("[mapzones] %s, %d zone(s)", g_on ? "on" : "off", g_zones.now.count);
     for (int i = 0; i < g_zones.now.count; i++) {
         const map_zone &z = g_zones.now.zones[i];
-        g_host->log("[mapzones]   '%s' %.0f %.0f, %.0f m, %d corners%s", z.name, z.x, z.z, z.r, z.corners, z.ghost ? ", ghost" : "");
+        g_host->log("[mapzones]   '%s' %.0f %.0f, %.0f m, %d corners, limit %d%s", z.name, z.x, z.z, z.r, z.corners, z.limit_kmh, z.ghost ? ", ghost" : "");
     }
 }
 
