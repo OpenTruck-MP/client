@@ -13,6 +13,7 @@ void traffic_shutdown();                     // unregisters them (state is rebui
 void traffic_frame(const ot_state *s);       // game thread, after net poll
 void traffic_cmd(const ot_state *s, const char *args);  // "traffic" [dump | off | on | local | net on|off | remote | draw on|off]
 void traffic_set_config(int mode);           // config.ini `traffic` (clears a command override)
+void traffic_set_rule_density(int density);   // the server's RULE_TRAFFIC_DENSITY, 0..10; -1 = the player's own
 void traffic_set_server(int mode);           // the server's setting while joined; -1 = none (left the server)
 
 // ---- traffic_ai.cpp: remote cars through the game's own convoy ai_vehicle path (step 1: single-player test commands) ----

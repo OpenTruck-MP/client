@@ -58,6 +58,8 @@ static const shift_row k_shift_1_62_2_2[] = {
     // wheel state: in game (peek truck+0x150, 2026-12-12) the spin array_t is unchanged ({vtable +0x168, data +0x170, count
     // +0x178}) but the angle array moved +8 (vtable +0x308, data +0x310, count +0x318); 8 bytes inserted in 0x180..0x300.
     {S_WHEELS, 0x300, 0x8},
+    // vehicle: [..0x1b4] +0, fuel_relative 0x1b8 -> 0x1c0 (gunit.py -a, all three 1.62 exes)
+    {S_VDEF, 0x1b8, 0x8},
 };
 
 // 1.62.3.2: struct layouts as 1.62.2.2 (offcheck.py verdicts identical for every source constant; unitdiff.py: only the bus

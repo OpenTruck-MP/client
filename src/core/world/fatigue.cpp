@@ -47,12 +47,13 @@ static uint32_t limit() {
         return 0;
     }
 }
+static bool held_by_server(const uint8_t *cv) { return *(void **)(cv + CV_CB) == game_addr(FN_RET_FALSE); }  // rules.cpp
 static uint8_t *cvar(uint64_t va, const char *name) {
     if (!build_ok()) return nullptr;
     __try {
         uint8_t *cv = game_addr(va);
         if (*(void **)cv != game_addr(VT_CVAR) || strcmp((char *)cv + CV_NAME, name) || *(int *)(cv + CV_TYPE) != 1 ||
-            *(void **)(cv + CV_CB) || *(void **)(cv + CV_REDIRECT))
+            (*(void **)(cv + CV_CB) && !held_by_server(cv)) || *(void **)(cv + CV_REDIRECT))
             return nullptr;
         return cv;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -94,6 +95,10 @@ static void set_sim(uint64_t va, const char *name, bool on) {
         g_host->log("[fatigue] %s cvar not recognised (game build?)", name);
         return;
     }
+    if (held_by_server(cv)) {
+        g_host->log("[fatigue] the server decides %s, see `rules`", name);
+        return;
+    }
     snprintf((char *)cv + CV_VALUE_TEXT, CV_VALUE_TEXT_SIZE, "%d", on ? 1 : 0);  // what config.cfg saves, like the menu
     cv[CV_CACHED] = 0;                                                           // the getter re-parses the text
     g_host->log("[fatigue] %s %d (saved with your game settings, same as the Gameplay menu)", name,
@@ -117,8 +122,8 @@ bool fatigue_read(fatigue_info *out) {
         out->awake = *(uint32_t *)(p + PL_FATIGUE);
         out->since_break = *(uint32_t *)(p + PL_SINCE_BREAK);
         out->on_break = *(uint32_t *)(p + PL_ON_BREAK);
-        out->sleep_sim = !fat || atoi((char *)fat + CV_VALUE_TEXT) != 0;  // unrecognised = the default "1"
-        out->break_sim = !brk || atoi((char *)brk + CV_VALUE_TEXT) != 0;
+        out->sleep_sim = !fat || game_fn<int(void *)>(FN_CVAR_INT)(fat) != 0;  // unrecognised = the default "1"
+        out->break_sim = !brk || game_fn<int(void *)>(FN_CVAR_INT)(brk) != 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }

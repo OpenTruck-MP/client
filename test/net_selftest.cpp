@@ -10,6 +10,7 @@
 #include <string>
 
 #include "../src/core/net/net.h"
+#include "../src/core/world/rules_state.h"
 
 static void log_line(const char *fmt, ...) {
     va_list args;
@@ -43,6 +44,12 @@ int main(int argc, char **argv) {
     const char *accessories[] = {"/def/vehicle/truck/selftest/chassis.sii", "/def/vehicle/truck/selftest/cabin.sii"};
     net::set_accessories(0, accessories, 2);
     // CLIENT_UPDATE (server_cmd.txt `update ...` while this runs): every copy is reported (the server sends 3)
+    static rules_state rules;  // printed when they change (world/rules.cpp is the game's side)
+    net::set_rules_handler([](const uint8_t *body, int body_len) {
+        if (!rules.take(body, body_len, now_s())) return;
+        log_line("[selftest] RULES fatigue %d fines %d fuel %d speed-limit %d traffic-density %d", rules.value[otp::RULE_FATIGUE], rules.value[otp::RULE_FINES],
+                 rules.value[otp::RULE_FUEL], rules.value[otp::RULE_SPEED_LIMIT], rules.value[otp::RULE_TRAFFIC_DENSITY]);
+    });
     net::set_update_handler([](const char *build) { log_line("[selftest] CLIENT_UPDATE received (build '%s')", build); });
     if (!net::connect(ip, port, "selftest", 0, now_s())) return 1;
     uint16_t first_id = 0, reload_id = 0;

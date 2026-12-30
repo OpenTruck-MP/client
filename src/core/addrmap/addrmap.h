@@ -24,6 +24,7 @@ enum struct_id : uint8_t {
     S_RP,       // the GPS route planner (gps.cpp RP_*)
     S_CTRL,     // game_ctrl
     S_WHEELS,   // a vehicle's wheel state (vehicle_shared+0x150 -> WHEELS_*)
+    S_VDEF,     // vehicle, the truck's definition unit (vehicle_shared+0x1f8 -> fuel_relative)
     S_COUNT
 };
 struct shift_row {

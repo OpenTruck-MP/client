@@ -274,10 +274,12 @@
 { 0x14273c848, 0x14279d848 },  // data xref 10/10 | data xref 11/11
 { 0x14273d228, 0x14279e228 },  // data xref 6/6 | data xref 12/12
 { 0x14273d230, 0x14279e230 },  // data xref 2/2 | data xref 12/12
+{ 0x142d3f7d0, 0x142da0820 },  // by name (tools/re/cvars.py)
 { 0x142d3f910, 0x142da0960 },  // data xref 8/8 | data xref 8/8
 { 0x142d3fa50, 0x142da0aa0 },  // data xref 9/9 | data xref 9/9
 { 0x142d41350, 0x1436b2980 },  // data xref 8/8 | data xref 10/10
 { 0x142d4eab0, 0x142dafb00 },  // data xref 9/9 | data xref 9/9
+{ 0x142d52570, 0x142db3700 },  // by name (tools/re/cvars.py)
 { 0x142d5abb0, 0x142dbbd40 },  // data xref 9/9 | data xref 9/9
 { 0x14304fb8a, 0x1430b366a },  // data xref 10/10 | data xref 12/12
 { 0x14304fd20, 0x1430b3800 },  // data xref 11/11 | data xref 12/12

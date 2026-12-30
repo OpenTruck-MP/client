@@ -521,6 +521,7 @@ extern "C" __declspec(dllexport) int ot_core_init(const ot_host *host) {
     props_init(host);
     net::set_raycast_handler(props_ground);  // the server's raycasts for plugins (docs/18 "Raycast")
     traffic_init(host);
+    rules_init();
     jobs_init(host);
     warp_init(host);
     damage_init(host);
@@ -585,6 +586,8 @@ static void core_frame_body(const ot_state *s) {
     g_frame_stage = "clock";
     clock_tick(s->time_s);
     clock_follow(s->time_s, s->paused != 0);
+    g_frame_stage = "rules";
+    rules_frame(s);
     g_frame_stage = "traffic";
     traffic_frame(s);
     g_frame_stage = "tick_spawn";
@@ -696,6 +699,7 @@ extern "C" __declspec(dllexport) void ot_core_shutdown(void) {
         g_record = nullptr;
         if (g_host) g_host->log("[core] net: recording stopped by the reload");
     }
+    rules_shutdown();
     hook_off();        // must go before the DLL unloads (runs on the game thread)
     net::set_raycast_handler(nullptr);
     props_shutdown();  // props stay in the world and are picked up again by the next core

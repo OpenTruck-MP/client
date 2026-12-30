@@ -273,10 +273,12 @@
 { 0x14273c848, 0x14273e848 },  // data xref 11/11
 { 0x14273d228, 0x14273f228 },  // data xref 12/12
 { 0x14273d230, 0x14273f230 },  // data xref 12/12
+{ 0x142d3f7d0, 0x142d417d0 },  // from its neighbours, the name is checked at runtime
 { 0x142d3f910, 0x142d41910 },  // data xref 8/8
 { 0x142d3fa50, 0x142d41a50 },  // data xref 9/9
 { 0x142d41350, 0x142d43350 },  // data xref 9/9
 { 0x142d4eab0, 0x142d50ab0 },  // data xref 9/9
+{ 0x142d52570, 0x142d54570 },  // from its neighbours, the name is checked at runtime
 { 0x142d5abb0, 0x142d5cbb0 },  // data xref 9/9
 { 0x14304fb8a, 0x143051baa },  // data xref 12/12, map dots (ui/mapdots.cpp)
 { 0x14304fd20, 0x143051d40 },  // data xref 11/11

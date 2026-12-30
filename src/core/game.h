@@ -23,6 +23,7 @@ template <int S> struct soff {
 };
 using vs_off = soff<S_VS>;        // vehicle_shared-based objects (trucks and trailers), trailer-own fields
 using pv_off = soff<S_PV>;        // physics_vehicle-own fields (trucks only)
+using vdef_off = soff<S_VDEF>;    // vehicle, the truck's definition unit
 using actor_off = soff<S_ACTOR>;  // game_actor (SLOT_*)
 using rv_off = soff<S_RV>;        // remote_vehicle
 using rvt_off = soff<S_RVT>;      // remote_trailer
@@ -73,6 +74,7 @@ constexpr uint64_t FN_CTRL_REMOVE_VEHICLE = 0x140473f10;
 constexpr uint64_t FN_VEH_PRE_ADD = 0x140870520;      // (veh*) before world add
 constexpr uint64_t FN_BODY_GROUP = 0x141686250;       // (rigid_body*, BODY_GROUP_ID)
 constexpr uint64_t FN_POSE_STEERING = 0x14085dd10;    // (steer helper*, f32 steer, u8 is_truck): poses the steering animation
+constexpr uint64_t FN_RET_FALSE = 0x1400f1d30;        // xor al, al; ret: as a console variable's callback it refuses every change
 constexpr uint64_t FN_CVAR_INT = 0x1401cd100;         // int (cvar*): a console variable's integer value
 // Generic unit clone (docs/03 "Generic clone"): clone = vcall(u, V_UNIT_CLONE)(u), deep-copies owner_ptr children (accessories),
 // lands in the source's unit system with refcount 0 (addref it). For `vehicle` the slot holds FN_VEHICLE_CLONE (vtable VT_VEHICLE,

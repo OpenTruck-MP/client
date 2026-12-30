@@ -173,6 +173,8 @@ bool send_chat(const void *body, int body_len);
 // MAP_STYLE (players' map dots, docs/18 "Map dots"): the body goes to the handler (from poll(), game thread).
 typedef void (*map_style_handler)(const uint8_t *body, int body_len);
 void set_map_style_handler(map_style_handler handler);  // nullptr = none (core unload)
+typedef void (*rules_handler)(const uint8_t *body, int body_len);
+void set_rules_handler(rules_handler handler);  // RULES (world/rules.cpp), only while joined
 
 // Client plugins (docs/18 "Client plugins", core/plugins/): PLUGIN_MANIFEST/CHUNK/MSG/ACK bodies go to the handler (from
 // poll(), game thread, joined only); send_plugin_get sends a PLUGIN_GET body (false when not joined).

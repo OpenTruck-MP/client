@@ -131,6 +131,12 @@ void sky_dump();           // `weather sky`
 void cmd_gps(const ot_state *s, const char *args);
 void tick_gps_watch();  // `gps watch on`: log planner changes (every frame)
 
+// ---- world/rules.cpp: the server's rules (fatigue, fines, fuel, speed limiter, AI traffic) ----
+void rules_init();
+void rules_frame(const ot_state *s);
+void rules_shutdown();  // gives the player's own settings back
+void cmd_rules();
+
 // ---- world/fatigue.cpp: the sleep / fatigue counter and the game's g_fatigue switch ----
 void cmd_fatigue(const char *args);
 void cmd_money(const char *args);           // world/money.cpp: the bank balance

@@ -180,7 +180,7 @@ static void dump_chains(const ot_state *s) {
 // +0x120 redirect. Off = callback -> a game `return false` stub (menu/console changes are refused), cache = 0, push 0 (the
 // manager despawns its cars at once). The value string stays the user's, so local = original callback, drop the cache,
 // push the re-parsed value. Only game addresses are written, so the lock survives a core reload or fault unchanged.
-constexpr uint64_t CVAR_TRAFFIC = 0x142d4eab0, VT_CVAR = 0x142223c00, FN_TRAFFIC_CB = 0x14041c080, FN_RET_FALSE = 0x1400f1d30,
+constexpr uint64_t CVAR_TRAFFIC = 0x142d4eab0, VT_CVAR = 0x142223c00, FN_TRAFFIC_CB = 0x14041c080,
                    FN_CVAR_FLOAT = 0x1401dc850, FN_TRAFFIC_DENSITY = 0x14056c040;
 constexpr size_t CV_NAME = 0x8, CV_TYPE = 0x90, CV_CB = 0x98, CV_VALUE_TEXT = 0xb1, CV_CACHED = 0x116, CV_VALUE = 0x118,
                  CV_REDIRECT = 0x120;
@@ -190,7 +190,9 @@ static int g_server_mode = -1;           // the server's setting while joined (-
 static bool g_offline = true;            // not on a server (or still joining after OFFLINE_GRACE): plain single player
 static double g_unjoined_since = -1;     // when we stopped being joined (-1 = joined / not seen yet)
 constexpr double OFFLINE_GRACE = 20;     // joining (no internet keeps retrying) or a dropped session for this long = offline
+static int g_rule_density = -1;          // the server's rule: held at this instead of 0 while traffic is on (-1 = none)
 static void *g_pushed_manager;           // traffic manager we last pushed the density to
+static float g_pushed_density;
 static double g_next_lock_check;
 
 static uint8_t *traffic_cvar() {
@@ -232,7 +234,8 @@ static void lock_tick(double now, bool force) {
     uint64_t manager_addr = 0;
     peek_u64((uintptr_t)game_addr(TRAFFIC_PTR), &manager_addr);
     void *manager = (void *)manager_addr;
-    if (effective_mode() == TRAFFIC_OFF) {
+    float target = effective_mode() == TRAFFIC_OFF ? 0.0f : (float)g_rule_density;  // < 0: the player's own
+    if (target >= 0) {
         if (!locked) {
             if (*callback && *callback != game_addr(FN_TRAFFIC_CB)) {
                 if (!warned) g_host->log("[traffic] g_traffic has a foreign callback %p; not locking", *callback);
@@ -241,16 +244,17 @@ static void lock_tick(double now, bool force) {
             }
             *callback = game_addr(FN_RET_FALSE);
             g_pushed_manager = nullptr;
-            g_host->log("[traffic] AI traffic off: g_traffic locked at 0 (your setting '%s' is kept)", (char *)cvar + CV_VALUE_TEXT);
+            g_host->log("[traffic] g_traffic locked at %.0f (your setting '%s' is kept)", target, (char *)cvar + CV_VALUE_TEXT);
         }
-        *(float *)(cvar + CV_VALUE) = 0.0f;
+        *(float *)(cvar + CV_VALUE) = target;
         cvar[CV_CACHED] = 1;
-        if (manager && manager != g_pushed_manager) {
+        if (manager && (manager != g_pushed_manager || target != g_pushed_density)) {
             uint64_t cars = 0;
             peek_u64(manager_addr + TRAFFIC_CAR_COUNT, &cars);
-            push_density(manager, 0.0f);
+            push_density(manager, target);
             g_pushed_manager = manager;
-            g_host->log("[traffic] traffic manager %p: density 0 (%llu cars despawned)", manager, (unsigned long long)cars);
+            g_pushed_density = target;
+            g_host->log("[traffic] traffic manager %p: density %.0f (it had %llu cars)", manager, target, (unsigned long long)cars);
         }
     } else if (locked) {
         *callback = game_addr(FN_TRAFFIC_CB);
@@ -270,7 +274,7 @@ static void density_cmd(const char *arg) {
     }
     uint8_t *cvar = traffic_cvar();
     if (!cvar || *(void **)(cvar + CV_CB) == game_addr(FN_RET_FALSE)) {
-        g_host->log("[traffic] density: %s", cvar ? "traffic is off" : "g_traffic not recognised");
+        g_host->log("[traffic] density: %s", cvar ? "traffic is off, or the server decides" : "g_traffic not recognised");
         return;
     }
     *(float *)(cvar + CV_VALUE) = density;
@@ -284,6 +288,11 @@ static const char *mode_name(int mode) { return mode == TRAFFIC_OFF ? "off" : mo
 void traffic_set_config(int mode) {
     g_config_mode = mode;
     g_command_mode = -1;
+    g_next_lock_check = 0;
+}
+void traffic_set_rule_density(int density) {
+    if (density == g_rule_density) return;
+    g_rule_density = density;
     g_next_lock_check = 0;
 }
 void traffic_set_server(int mode) {

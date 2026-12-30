@@ -417,6 +417,8 @@ static chat_handler g_chat_handler;
 void set_chat_handler(chat_handler handler) { g_chat_handler = handler; }
 static map_style_handler g_map_style_handler;
 void set_map_style_handler(map_style_handler handler) { g_map_style_handler = handler; }
+static rules_handler g_rules_handler;
+void set_rules_handler(rules_handler handler) { g_rules_handler = handler; }
 bool send_chat(const void *body, int body_len) {
     if (!g_my_id || body_len > otp::MAX_PACKET - otp::HEADER_SIZE) return false;
     send_msg(otp::CHAT_SEND, body, body_len);
@@ -1328,6 +1330,9 @@ void poll(double now) {
         case otp::GHOST: on_ghost(body, body_len); break;
         case otp::MAP_STYLE:
             if (g_map_style_handler) g_map_style_handler(body, body_len);
+            break;
+        case otp::RULES:
+            if (g_my_id && g_rules_handler) g_rules_handler(body, body_len);
             break;
         case otp::RAYCAST: on_raycast(body, body_len); break;
         case otp::RAY_ANSWER: on_ray_answer(body, body_len); break;

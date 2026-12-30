@@ -231,7 +231,7 @@ static void cmd_help() {
         "spawn [m right] | despawn | trailer | trailer off | spawnmode clone|share | move circle|follow|park|stop",
         "weather | weather sync on|off | clock | clock sync on|off | clock set HH:MM",
         "gps | gps to <x> <z> | gps add ... | gps mark | gps clear | damage | repair [truck|trailer|cargo|all] [fixable]",
-        "money | money add <n> | money set <n> | trace <file>|off",
+        "rules | money | money add <n> | money set <n> | trace <file>|off",
         "fatigue | fatigue <min> | fatigue break <min> | fatigue reset | fatigue hold [min]|off | fatigue [break] sim on|off",
         "job status | job get <src_city> <dst_city> | job take ... | move [m] | tp <user>|at <x> <y> <z> [heading]|cancel | users | traffic [dump|off|on|local|net on|off]",
         "nametags on|off | cam ... | model spawn|list|despawn ... | roadevents ... | watch on|off",
@@ -363,6 +363,8 @@ void run_command(const ot_state *s, char *line) {
         jobs_cmd(line + 3, s);
     } else if (!strncmp(line, "fatigue", 7) && (line[7] == 0 || line[7] == ' ')) {
         cmd_fatigue(line + 7);
+    } else if (!strcmp(line, "rules")) {
+        cmd_rules();
     } else if (!strncmp(line, "money", 5) && (line[5] == 0 || line[5] == ' ')) {
         cmd_money(line + 5);
     } else if (!strncmp(line, "trace", 5) && (line[5] == 0 || line[5] == ' ')) {
