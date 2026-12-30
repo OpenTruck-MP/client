@@ -66,7 +66,7 @@ target_link_libraries(opentruck PRIVATE imgui d3d11 dxgi dxguid windowscodecs ol
 add_dependencies(opentruck ot_rev ot_core_sha)
 
 # Hot-reloaded by the host from %LOCALAPPDATA%\opentruck\core\.
-add_library(opentruck_core SHARED src/core/core.cpp src/core/devcmd.cpp src/core/addrmap/addrmap.cpp src/core/commands.cpp src/core/persist.cpp src/core/config.cpp src/core/net/net.cpp src/core/world/world.cpp src/core/world/sky.cpp src/core/world/gps.cpp src/core/world/fatigue.cpp src/core/world/money.cpp src/core/world/props.cpp src/core/world/traffic.cpp src/core/world/traffic_send.cpp src/core/world/traffic_recv.cpp src/core/world/traffic_ai.cpp src/core/world/traffic_ai_cmd.cpp src/core/world/traffic_ai_trailer.cpp src/core/world/traffic_ai_lane.cpp src/core/world/traffic_ai_trailer_info.cpp src/core/world/traffic_gate.cpp src/core/world/traffic_handover.cpp src/core/world/traffic_cleanup.cpp src/core/world/traffic_tags.cpp src/core/world/teardown.cpp src/core/world/jobs.cpp src/core/world/camera_mode.cpp src/core/vehicle/vehicle.cpp src/core/vehicle/trailer.cpp src/core/vehicle/remotes.cpp src/core/vehicle/rv.cpp src/core/vehicle/rv_trailer.cpp src/core/vehicle/rv_steer.cpp src/core/vehicle/warp.cpp src/core/vehicle/damage.cpp src/core/vehicle/trace.cpp src/core/ui/nametags.cpp src/core/ui/mapdots.cpp src/core/ui/chat_ui.cpp src/core/net/chat.cpp src/core/ui/ui.cpp src/core/ui/menu.cpp src/core/ui/servers.cpp src/core/net/update.cpp src/core/net/logpack.cpp src/core/net/logsend.cpp src/core/net/stats.cpp src/common/otupd.cpp
+add_library(opentruck_core SHARED src/core/core.cpp src/core/net/identity.cpp src/core/devcmd.cpp src/core/addrmap/addrmap.cpp src/core/commands.cpp src/core/persist.cpp src/core/config.cpp src/core/net/net.cpp src/core/world/world.cpp src/core/world/sky.cpp src/core/world/gps.cpp src/core/world/fatigue.cpp src/core/world/money.cpp src/core/world/props.cpp src/core/world/traffic.cpp src/core/world/traffic_send.cpp src/core/world/traffic_recv.cpp src/core/world/traffic_ai.cpp src/core/world/traffic_ai_cmd.cpp src/core/world/traffic_ai_trailer.cpp src/core/world/traffic_ai_lane.cpp src/core/world/traffic_ai_trailer_info.cpp src/core/world/traffic_gate.cpp src/core/world/traffic_handover.cpp src/core/world/traffic_cleanup.cpp src/core/world/traffic_tags.cpp src/core/world/teardown.cpp src/core/world/jobs.cpp src/core/world/camera_mode.cpp src/core/vehicle/vehicle.cpp src/core/vehicle/trailer.cpp src/core/vehicle/remotes.cpp src/core/vehicle/rv.cpp src/core/vehicle/rv_trailer.cpp src/core/vehicle/rv_steer.cpp src/core/vehicle/warp.cpp src/core/vehicle/damage.cpp src/core/vehicle/trace.cpp src/core/ui/nametags.cpp src/core/ui/mapdots.cpp src/core/ui/chat_ui.cpp src/core/net/chat.cpp src/core/ui/ui.cpp src/core/ui/menu.cpp src/core/ui/servers.cpp src/core/net/update.cpp src/core/net/logpack.cpp src/core/net/logsend.cpp src/core/net/stats.cpp src/common/otupd.cpp
                src/core/plugins/session.cpp src/core/plugins/runtime.cpp src/core/plugins/api.cpp src/core/plugins/hud.cpp
                src/core/plugins/api_world.cpp src/core/plugins/api_input.cpp src/core/plugins/api_net.cpp src/core/plugins/api_camera.cpp src/core/plugins/api_fatigue.cpp)
 target_include_directories(opentruck_core PRIVATE "${OT_REV_DIR}")
@@ -145,6 +145,10 @@ add_dependencies(opentruck_setup ot_rev)
 add_executable(net_selftest test/net_selftest.cpp src/core/net/net.cpp)
 target_link_libraries(net_selftest PRIVATE ws2_32 monocypher)
 
+# Offline test of player key export and import: build\client\<Config>\identity_selftest.exe <empty scratch dir>
+add_executable(identity_selftest test/identity_selftest.cpp src/core/net/identity.cpp src/core/net/net.cpp)
+target_link_libraries(identity_selftest PRIVATE ws2_32 monocypher shell32)
+
 # Input validation rules (docs/04 "Input validation"), no game or server needed: build\client\<Config>\otvalid_selftest.exe [files]
 add_executable(otvalid_selftest test/otvalid_selftest.cpp)
 
@@ -153,7 +157,7 @@ add_executable(sync_test test/sync_test.cpp src/core/net/net.cpp)
 target_link_libraries(sync_test PRIVATE ws2_32 monocypher winmm)
 
 # Offline render of the in-game UI to a PNG (docs/14 "Preview"): build\client\<Config>\ui_preview.exe out.png [page] ...
-add_executable(ui_preview test/ui_preview.cpp src/core/ui/ui.cpp src/core/ui/chat_ui.cpp src/core/net/chat.cpp src/core/ui/menu.cpp src/core/ui/servers.cpp src/core/net/update.cpp src/core/net/logpack.cpp src/core/net/logsend.cpp src/common/otupd.cpp)
+add_executable(ui_preview test/ui_preview.cpp src/core/net/identity.cpp src/core/ui/ui.cpp src/core/ui/chat_ui.cpp src/core/net/chat.cpp src/core/ui/menu.cpp src/core/ui/servers.cpp src/core/net/update.cpp src/core/net/logpack.cpp src/core/net/logsend.cpp src/common/otupd.cpp)
 target_include_directories(ui_preview PRIVATE "${OT_REV_DIR}")
 target_sources(ui_preview PRIVATE src/common/otupd.cpp)
 target_link_libraries(ui_preview PRIVATE imgui monocypher d3d11 ws2_32 winhttp bcrypt windowscodecs ole32 shell32)

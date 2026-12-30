@@ -19,6 +19,7 @@
 #include "../src/core/ui/ui.h"
 #include "../src/core/ui/menu.h"
 #include "../src/core/net/net.h"
+#include "../src/core/net/identity.h"
 #include "../src/core/net/chat.h"
 #include "../src/core/ui/chat_ui.h"
 #include "shared/otp.h"
@@ -45,6 +46,12 @@ const char *remote_name(uint16_t id) {
     }
 }
 bool removed(removal *) { return false; }
+bool load_identity(const char *) { return true; }
+bool sign_text(const char *, uint8_t *, uint8_t *) { return true; }
+bool my_key_id(char out[17]) {
+    strcpy(out, "0123456789abcdef");
+    return true;
+}
 chat_handler g_chat_handler;
 void set_chat_handler(chat_handler handler) { g_chat_handler = handler; }
 bool send_chat(const void *, int) { return g_connected; }
@@ -166,6 +173,8 @@ int main(int argc, char **argv) {
 
     ot_host host = {sizeof host, OT_API_VERSION, log_line, dir, host_request_mode, host_chat_key};
     ui_init(&host);
+    identity::init(&host);
+    identity::link_account(false);
     chat::init(&host);
     chat_ui_init();
     const uint32_t D = otp::NAME_RGB_DEFAULT;

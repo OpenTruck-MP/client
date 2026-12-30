@@ -18,6 +18,7 @@
 #include "nametags.h"
 #include "../net/update.h"
 #include "../net/logsend.h"
+#include "../net/identity.h"
 #include "shared/otp.h"
 #include "shared/games.h"
 
@@ -778,6 +779,38 @@ static void page_settings(const menu_snapshot &snap) {
     hint("Shown above your truck. Used the next time you join.");
     settings_end();
 
+    settings_begin(ui_icon::CHECK, "Player key");
+    {
+        identity::key_status key;
+        identity::status(&key);
+        label(fonts.regular, 15, ui_col::TEXT, "Your key ID: %s", key.key_id[0] ? key.key_id : "none");
+        hint("Servers know you by this key. Your roles belong to it.");
+        if (button("Link account", scaled_vec(130, 0), BUTTON_ACCENT, key.key_id[0] != 0)) ui_post_command("key link");
+        if (key.link_code[0]) {
+            ImGui::SameLine();
+            if (button("Copy link", scaled_vec(110, 0), BUTTON_GHOST)) ImGui::SetClipboardText(key.link);
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            label(fonts.semibold, 17, ui_col::TEXT, "Code for the browser: %s", key.link_code);
+        }
+        hint("Adds this key to your account on client.opentruck.xyz. You don't need one to play.");
+        if (button("Export key", scaled_vec(130, 0), BUTTON_GHOST, key.key_id[0] != 0)) ui_post_command("key export");
+        hint("Saves it to your Documents folder, to use on another PC. Don't give that file to anyone, they could play as you.");
+        static char file[240];
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - scaled(130));
+        ImGui::InputTextWithHint("##keyfile", "Path of an exported key file", file, sizeof file);
+        ImGui::SameLine();
+        if (button("Import", scaled_vec(100, 0), BUTTON_GHOST, file[0] != 0)) {
+            char line[256];
+            snprintf(line, sizeof line, "key import %s", file);
+            ui_post_command(line);
+            file[0] = 0;
+        }
+        hint("Replaces the key on this PC. The old one is kept next to it.");
+        if (key.text[0]) label(fonts.regular, 15, key.failed ? ui_col::BAD : ui_col::GOOD, "%s", key.text);
+    }
+    settings_end();
+
     settings_begin(ui_icon::WIFI, "Connection");
     if (ImGui::Checkbox("Rejoin my last server when I load a profile", &g_autoconnect)) {
         ui_config_write("autoconnect", g_autoconnect ? "1" : "0");
@@ -814,7 +847,7 @@ static void page_settings(const menu_snapshot &snap) {
             ImGui::SameLine();
             if (button("Install", scaled_vec(120, 0), BUTTON_ACCENT, enabled)) ui_post_command("update install");
         }
-        hint("A new core goes in when you leave the server; a new plugin after a game restart.");
+        hint("Updates go in when you leave the server or restart the game.");
     }
     settings_end();
 

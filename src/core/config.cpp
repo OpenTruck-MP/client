@@ -7,6 +7,7 @@
 
 #include "core_internal.h"
 #include "world/traffic.h"
+#include "net/identity.h"
 #include "net/update.h"
 #include "net/logsend.h"
 #include "net/stats.h"
@@ -50,6 +51,7 @@ void config_load() {
     traffic_set_config(TRAFFIC_OFF);
     fatigue_set_config_hold(-1);
     config_default_name(g_config.name, sizeof g_config.name);
+    char account_url[200] = "";
     char update_url[512] = OT_DEFAULT_UPDATE_URL;  // no update_url line = our host; an empty value turns updates off
     bool auto_update = true, upload_logs = true;   // upload_logs: on by default for the alpha (docs/17)
     bool on_map = true, counted = true;            // public_map: on = both, minimal = only counted, off = neither
@@ -120,6 +122,8 @@ void config_load() {
             traffic_set_config(!_stricmp(value, "local") || !_stricmp(value, "on") ? TRAFFIC_LOCAL : TRAFFIC_OFF);
         } else if (!_stricmp(key, "fatigue_hold")) {
             fatigue_set_config_hold(*value ? atoi(value) : -1);  // minutes awake to pin (0 = never tired); empty/-1 = off
+        } else if (!_stricmp(key, "account_url")) {
+            snprintf(account_url, sizeof account_url, "%s", value);
         } else if (!_stricmp(key, "update_url")) {
             snprintf(update_url, sizeof update_url, "%s", value);
         } else if (!_stricmp(key, "auto_update")) {
@@ -134,6 +138,7 @@ void config_load() {
         }
     }
     fclose(file);
+    identity::set_site(account_url);
     upd::configure(update_url, auto_update);
     logsend::configure(update_url, upload_logs, g_config.name, key_id);
     net::set_map_share(on_map);

@@ -16,6 +16,7 @@
 #include "net/chat.h"
 #include "net/update.h"
 #include "net/logsend.h"
+#include "net/identity.h"
 #include "plugins/plugins.h"
 
 using namespace game;
@@ -226,7 +227,7 @@ static void cmd_help() {
         "ping | pos | build | threads | info | local | config | config reload",
         "net connect <host> [port] [name] | net disconnect | net status | net info [host] [port] | net sync [1|2]",
         "net trailers on|off | net record <file.csv>|off | collide on|off | remote [mode clone|rv]",
-        "update | update check | update install | logs | logs send",
+        "update | update check | update install | logs | logs send | key | key export | key import <file> | key link",
         "spawn [m right] | despawn | trailer | trailer off | spawnmode clone|share | move circle|follow|park|stop",
         "weather | weather sync on|off | clock | clock sync on|off | clock set HH:MM",
         "gps | gps to <x> <z> | gps add ... | gps mark | gps clear | damage | repair [truck|trailer|cargo|all] [fixable]",
@@ -248,9 +249,9 @@ void run_command(const ot_state *s, char *line) {
     g_host->log("[core] cmd: %s", line);
     if (!build_ok() && strcmp(line, "ping") && strcmp(line, "pos") && strcmp(line, "build") && strcmp(line, "threads") &&
         strcmp(line, "help") && strncmp(line, "net", 3) && strncmp(line, "config", 6) && strncmp(line, "update", 6) &&
-        strncmp(line, "logs", 4) && strcmp(line, "status") && strncmp(line, "shot", 4) && strncmp(line, "input", 5) &&
+        strncmp(line, "logs", 4) && strcmp(line, "key") && strncmp(line, "key ", 4) && strcmp(line, "status") && strncmp(line, "shot", 4) && strncmp(line, "input", 5) &&
         strcmp(line, "quit")) {
-        g_host->log("[core] refused on this game build (only help, ping, pos, build, threads, net, config, update, logs, status, "
+        g_host->log("[core] refused on this game build (only help, ping, pos, build, threads, net, config, update, logs, key, status, "
                     "shot, input, quit)");
         return;
     }
@@ -272,6 +273,8 @@ void run_command(const ot_state *s, char *line) {
         upd::command(line + 6);
     } else if (!strncmp(line, "logs", 4) && (line[4] == 0 || line[4] == ' ')) {
         logsend::command(line + 4);
+    } else if (!strncmp(line, "key", 3) && (line[3] == 0 || line[3] == ' ')) {
+        identity::command(line + 3);
     } else if (!strcmp(line, "threads")) {
         log_threads();
     } else if (!strcmp(line, "local")) {

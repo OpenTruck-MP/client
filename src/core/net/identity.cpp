@@ -1,0 +1,196 @@
+// Player key export, import and account link (identity.h). The secret itself never goes to the log, the console or the clipboard.
+#define _CRT_RAND_S  // rand_s for the link's nonce
+#include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "monocypher.h"
+
+#include "identity.h"
+#include "net.h"
+#include "shared/hex.h"
+
+namespace identity {
+
+static const ot_host *g_host;
+static SRWLOCK g_lock = SRWLOCK_INIT;
+static key_status g_status;
+static char g_site[200] = "https://client.opentruck.xyz";
+
+static void set_status(bool failed, const char *fmt, ...) {
+    key_status next = {};
+    if (!net::my_key_id(next.key_id)) next.key_id[0] = 0;
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(next.text, sizeof next.text, fmt, args);
+    va_end(args);
+    next.failed = failed;
+    AcquireSRWLockExclusive(&g_lock);
+    g_status = next;
+    ReleaseSRWLockExclusive(&g_lock);
+    if (next.text[0]) g_host->log("[key] %s", next.text);
+}
+void status(key_status *out) {
+    AcquireSRWLockShared(&g_lock);
+    *out = g_status;
+    ReleaseSRWLockShared(&g_lock);
+}
+static void key_path(char *out, size_t size) { snprintf(out, size, "%sidentity.key", g_host->data_dir); }
+static bool widen(const char *text, wchar_t *out, int size) {
+    return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, out, size) > 0;
+}
+static bool read_seed(FILE *in, uint8_t seed[32]) {
+    char text[80] = {};
+    if (!in) return false;
+    bool ok = fgets(text, sizeof text, in) != nullptr;
+    fclose(in);
+    text[strcspn(text, "\r\n")] = 0;
+    ok = ok && strlen(text) == 64 && hex::decode_strict(text, 32, seed);
+    SecureZeroMemory(text, sizeof text);
+    return ok;
+}
+static bool write_seed(FILE *out, const uint8_t seed[32]) {
+    if (!out) return false;
+    for (int i = 0; i < 32; i++) fprintf(out, "%02x", seed[i]);
+    fprintf(out, "\n# opentruck player key: proves who you are to servers (roles, bans). Keep it private; don't share it.\n");
+    bool ok = !ferror(out);
+    return fclose(out) == 0 && ok;
+}
+
+void init(const ot_host *host) {
+    g_host = host;
+    char path[300];
+    key_path(path, sizeof path);
+    net::load_identity(path);
+    set_status(false, "%s", "");
+}
+
+bool export_key(const char *folder) {
+    char path[300], key_id[17];
+    key_path(path, sizeof path);
+    uint8_t seed[32];
+    if (!net::my_key_id(key_id) || !read_seed(fopen(path, "r"), seed)) {
+        set_status(true, "No player key to export");
+        return false;
+    }
+    wchar_t dir[MAX_PATH], file[MAX_PATH + 48];
+    bool ok = folder ? widen(folder, dir, MAX_PATH) : SHGetFolderPathW(nullptr, CSIDL_PERSONAL, nullptr, SHGFP_TYPE_CURRENT, dir) == S_OK;
+    if (ok) {
+        swprintf(file, sizeof file / sizeof file[0], L"%s\\opentruck-key-%hs.txt", dir, key_id);
+        ok = write_seed(_wfopen(file, L"w"), seed);
+    }
+    SecureZeroMemory(seed, sizeof seed);
+    if (ok) set_status(false, "Saved as opentruck-key-%s.txt in your Documents folder", key_id);
+    else set_status(true, "Can't write to your Documents folder");
+    return ok;
+}
+
+bool import_key(const char *given) {
+    char path[300], old_id[17] = "", new_id[17] = "";
+    while (*given == ' ' || *given == '"') given++;
+    size_t len = strlen(given);
+    while (len && (given[len - 1] == ' ' || given[len - 1] == '"')) len--;
+    wchar_t file[300];
+    uint8_t seed[32];
+    if (!len || len >= sizeof path) {
+        set_status(true, "Give the path of a key file");
+        return false;
+    }
+    memcpy(path, given, len);
+    path[len] = 0;
+    FILE *in = widen(path, file, 300) ? _wfopen(file, L"r") : nullptr;
+    if (!in) {
+        set_status(true, "Can't open that file");
+        return false;
+    }
+    if (!read_seed(in, seed)) {
+        set_status(true, "That file has no player key in it");
+        return false;
+    }
+    key_path(path, sizeof path);
+    char tmp[310], kept[340];
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    bool ok = write_seed(fopen(tmp, "w"), seed);
+    SecureZeroMemory(seed, sizeof seed);
+    if (ok && net::my_key_id(old_id)) {  // never lose the key we had
+        snprintf(kept, sizeof kept, "%sidentity-%s.key", g_host->data_dir, old_id);
+        ok = CopyFileA(path, kept, FALSE) != 0;
+    }
+    ok = ok && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING);
+    if (!ok) {
+        DeleteFileA(tmp);
+        set_status(true, "Can't replace the player key, nothing changed");
+        return false;
+    }
+    if (!net::load_identity(path) || !net::my_key_id(new_id)) {
+        set_status(true, "The new key didn't load, restart the game");
+        return false;
+    }
+    if (!strcmp(old_id, new_id)) {
+        set_status(false, "That's the key you already use");
+    } else {
+        set_status(false, "Now using key %s, from the next time you join", new_id);
+    }
+    return true;
+}
+
+void set_site(const char *url) {
+    snprintf(g_site, sizeof g_site, "%s", url && url[0] ? url : "https://client.opentruck.xyz");
+    for (size_t len = strlen(g_site); len && g_site[len - 1] == '/'; len--) g_site[len - 1] = 0;
+}
+bool link_account(bool open_browser) {
+    if (strncmp(g_site, "https://", 8) && strncmp(g_site, "http://localhost:", 17)) {  // it goes to ShellExecute
+        set_status(true, "account_url in config.ini has to start with https://");
+        return false;
+    }
+    uint8_t nonce[16], public_key[32], signature[64], hash[32];
+    for (int i = 0; i < 16; i += 4) {
+        unsigned random;
+        if (rand_s(&random)) {
+            set_status(true, "No random source for the link");
+            return false;
+        }
+        memcpy(nonce + i, &random, 4);
+    }
+    char nonce_hex[33], key_hex[65], signature_hex[129], text[320], link[512];
+    hex::encode(nonce, 16, nonce_hex);
+    long long now = (long long)time(nullptr);
+    snprintf(text, sizeof text, "opentruck-link-v1\n%s\n%lld\n%s", g_site, now, nonce_hex);
+    if (!net::sign_text(text, public_key, signature)) {
+        set_status(true, "No player key to link");
+        return false;
+    }
+    hex::encode(public_key, 32, key_hex);
+    hex::encode(signature, 64, signature_hex);
+    snprintf(link, sizeof link, "%s/account/key?k=%s&t=%lld&n=%s&s=%s", g_site, key_hex, now, nonce_hex, signature_hex);
+    snprintf(text, sizeof text, "opentruck-link-code\n%s", nonce_hex);
+    crypto_blake2b(hash, sizeof hash, (const uint8_t *)text, strlen(text));
+    uint32_t number;
+    memcpy(&number, hash, 4);
+
+    bool opened = open_browser && (INT_PTR)ShellExecuteA(nullptr, "open", link, nullptr, nullptr, SW_SHOWNORMAL) > 32;
+    if (opened || !open_browser) set_status(false, "Finish in your browser within 15 minutes");
+    else set_status(true, "Couldn't open your browser. Press Copy link and open it yourself");
+    AcquireSRWLockExclusive(&g_lock);  // set_status cleared these: any other result means the link is old
+    snprintf(g_status.link_code, sizeof g_status.link_code, "%04u", number % 10000);
+    snprintf(g_status.link, sizeof g_status.link, "%s", link);
+    ReleaseSRWLockExclusive(&g_lock);
+    return opened || !open_browser;
+}
+
+void command(const char *args) {
+    while (*args == ' ') args++;
+    char key_id[17];
+    if (!strcmp(args, "export")) export_key();
+    else if (!strncmp(args, "import ", 7)) import_key(args + 7);
+    else if (!strcmp(args, "link")) link_account();
+    else if (*args) g_host->log("[key] usage: key | key export | key import <file> | key link");
+    else g_host->log("[key] player key %s", net::my_key_id(key_id) ? key_id : "none");
+}
+
+}  // namespace identity

@@ -46,6 +46,7 @@
 #include "game.h"
 #include "quat.h"
 #include "hook.h"
+#include "net/identity.h"
 #include "net/net.h"
 #include "world/props.h"
 #include "world/traffic.h"
@@ -513,11 +514,7 @@ extern "C" __declspec(dllexport) int ot_core_init(const ot_host *host) {
     build_ok();  // selects the VA table before anything touches game memory
     g_host->log("[core] init (build " OT_GIT_REV ", compiled " __DATE__ " " __TIME__ ")");
     net::set_log(g_host->log);
-    {
-        char key_path[300];
-        snprintf(key_path, sizeof key_path, "%sidentity.key", g_host->data_dir);
-        net::load_identity(key_path);  // player key for roles and bans (docs/04 "Player keys and roles")
-    }
+    identity::init(g_host);  // player key for roles and bans (docs/04 "Player keys and roles")
     config_load();
     persist_open();
     persist_restore();

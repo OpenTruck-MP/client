@@ -193,6 +193,8 @@ const char *my_role();
 bool load_identity(const char *path);
 bool my_key_id(char out[17]);
 bool sample(uint16_t id, double now, pose *out);
+// Signs text with the player key. Every use needs its own prefix, never one a server can pick (otp.h AUTH_DOMAIN).
+bool sign_text(const char *text, uint8_t public_key[32], uint8_t signature[64]);
 // Sync quality (docs/04 "Sync quality"). Mode 1 = fixed 150 ms delay, linear, straight extrapolation (the proven default);
 // mode 2 = adaptive delay from measured jitter, Hermite with the sent velocities, turn-aware extrapolation, and corrections
 // blended out over ~0.2 s instead of snapping. Counters count sample() frames (first call per remote per `now`).

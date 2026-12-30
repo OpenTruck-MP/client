@@ -224,6 +224,13 @@ bool my_key_id(char out[17]) {
     return true;
 }
 
+bool sign_text(const char *text, uint8_t public_key[32], uint8_t signature[64]) {
+    if (!g_have_key) return false;
+    memcpy(public_key, g_public_key, sizeof g_public_key);
+    crypto_eddsa_sign(signature, g_secret_key, (const uint8_t *)text, strlen(text));
+    return true;
+}
+
 static void send_packet(const uint8_t *packet, int len) {
     if (g_socket == INVALID_SOCKET) return;
     sendto(g_socket, (const char *)packet, len, 0, (const sockaddr *)&g_server_addr, sizeof g_server_addr);
