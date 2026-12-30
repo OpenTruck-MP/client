@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "server_password.h"
+#include "srv.h"
 #include "shared/hex.h"
 #include "shared/password.h"
 
@@ -41,10 +42,9 @@ static entry *find(const std::string &address) {
 }
 
 std::string address_of(const char *host, uint16_t port) {
-    char address[160];
-    snprintf(address, sizeof address, "%s:%u", host, port);
-    for (char *c = address; *c; c++)
-        if (*c >= 'A' && *c <= 'Z') *c += 'a' - 'A';
+    std::string address = srv::address(host, port);
+    for (char &c : address)
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
     return address;
 }
 

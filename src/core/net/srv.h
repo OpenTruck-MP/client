@@ -4,6 +4,7 @@
 #pragma once
 #include <stdint.h>
 #include <memory>
+#include <string>
 
 namespace srv {
 
@@ -17,6 +18,7 @@ struct answer {
     target targets[MAX_TARGETS];  // in the order to try them
 };
 
+std::string address(const char *host, uint16_t port);  // to show and to save: "host:port", or "host" for port 0 = none given
 bool wanted(const char *host);                  // a domain, not an IP or a name in the LAN
 bool host_from_dns(const wchar_t *name, char *out);  // false = not a usable host name ("." = the domain has no server)
 void sort(answer *found, uint32_t (*random)());  // lowest priority first, weight picks between equal ones (RFC 2782)

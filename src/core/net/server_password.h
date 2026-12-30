@@ -10,7 +10,7 @@
 
 namespace server_password {
 
-std::string address_of(const char *host, uint16_t port);  // "host:port", lower case
+std::string address_of(const char *host, uint16_t port);  // srv::address in lower case
 void load(const char *path);  // without a file they are only remembered until the core unloads
 // Used by the next login to this server. keep: goes into the file once the server took it.
 void set(const std::string &address, const std::string &text, bool keep);

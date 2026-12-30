@@ -16,6 +16,8 @@
 
 namespace srv {
 
+std::string address(const char *host, uint16_t port) { return port ? std::string(host) + ":" + std::to_string(port) : host; }
+
 bool wanted(const char *host) {
     in_addr ip;
     size_t len = strlen(host);

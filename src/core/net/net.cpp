@@ -258,6 +258,19 @@ void set_recovery(const otp::recovery_set_body *said) {
 }
 uint8_t recovery_state() { return g_my_id ? g_recovery_state : 0; }
 
+static struct {
+    uint8_t secret[32];
+    bool have;
+    uint8_t state;
+    int tries;  // since we joined
+    double sent;
+} g_device;
+void set_device(const uint8_t secret[32]) {
+    memcpy(g_device.secret, secret, 32);
+    g_device.have = true;
+}
+uint8_t device_state() { return g_my_id ? g_device.state : 0; }
+
 static void send_plain(const uint8_t *packet, int len) {
     if (g_socket == INVALID_SOCKET) return;
     sendto(g_socket, (const char *)packet, len, 0, (const sockaddr *)&g_server_addr, sizeof g_server_addr);
@@ -829,6 +842,20 @@ static void recovery_poll(double now) {
     g_recovery_sent = now;
     send_msg(otp::RECOVERY_SET, &g_recovery, sizeof g_recovery);
 }
+static void device_poll(double now) {
+    if (!g_device.have || g_device.state || g_device.tries >= 5 || !(g_server_features & otp::FT_DEVICE)) return;
+    if (g_device.tries && now - g_device.sent < 2) return;
+    otp::device_body body;
+    if (!secure_session::prove_device(g_device.secret, &body)) return;
+    g_device.tries++;
+    g_device.sent = now;
+    send_msg(otp::DEVICE, &body, sizeof body);
+}
+static void on_device_state(uint8_t state) {
+    if (g_device.state == state) return;
+    g_device.state = state;
+    if (state != otp::DS_NO_ROLE) g_log("[net] your role %s", state == otp::DS_OK ? "counts on this PC" : "doesn't count on this PC until the host allows it");
+}
 static void on_recovery_state(uint8_t state) {
     if (g_recovery_state == state) return;
     g_recovery_state = state;
@@ -1380,6 +1407,8 @@ void poll(double now) {
                 g_welcome_time = now;
                 g_recovery_state = 0;
                 g_recovery_tries = 0;
+                g_device.state = 0;
+                g_device.tries = 0;
                 g_ping_sent = g_ping_ms = 0;
                 g_pings.clear();
                 g_next_acc_send = 0;  // announce accessories right away
@@ -1630,6 +1659,9 @@ void poll(double now) {
             break;
         case otp::PONG: on_pong(body, body_len); break;
         case otp::PINGS: on_pings(body, body_len); break;
+        case otp::DEVICE_STATE:
+            if (g_my_id && body_len >= 1) on_device_state(body[0]);
+            break;
         case otp::RECOVERY_STATE:
             if (g_my_id && body_len >= 1) on_recovery_state(body[0]);
             break;
@@ -1658,6 +1690,7 @@ void poll(double now) {
     } else {
         prop_requests_poll(now);
         recovery_poll(now);
+        device_poll(now);
         ping_poll(now);
         accessories_poll(now);
         if (now - g_last_send >= 1.0) send_msg(otp::KEEPALIVE);  // nothing else sent for a second

@@ -15,10 +15,20 @@
 
 namespace keyfile {
 
-static const char HEADER[] = "opentruck-key 2";
-static DATA_BLOB purpose() {  // so another program's CryptUnprotectData call on our file needs to know what it is
-    static const char text[] = "opentruck player key";
-    return {(DWORD)sizeof text, (BYTE *)text};
+struct kind_text {
+    const char *header, *purpose, *note;
+    const wchar_t *title;
+};
+static const kind_text KINDS[] = {
+    {"opentruck-key 2", "opentruck player key",
+     "# opentruck player key: proves who you are to servers (roles, bans). It only works for this Windows account. To move or back it up: "
+     "F2, Settings, Player key, Export key.", L"opentruck player key"},
+    {"opentruck-device 1", "opentruck device key",
+     "# opentruck device key: tells servers which PC this is, for staff. It only works for this Windows account and can't be moved. Without "
+     "it a server's host has to allow this PC again.", L"opentruck device key"},
+};
+static DATA_BLOB purpose(kind what) {  // so another program's CryptUnprotectData call on our file needs to know what it is
+    return {(DWORD)strlen(KINDS[what].purpose) + 1, (BYTE *)KINDS[what].purpose};
 }
 
 bool widen(const char *utf8, wchar_t *out, int size) {
@@ -35,12 +45,12 @@ void id_of(const uint8_t seed[32], char out[17]) {
     hex::encode(hash, 8, out);
 }
 
-static bool unprotect(const char *blob_hex, uint8_t seed[32]) {
+static bool unprotect(const char *blob_hex, uint8_t seed[32], kind what) {
     size_t digits = strlen(blob_hex);
     if (!digits || digits % 2 || digits > 4000) return false;
     std::string blob(digits / 2, 0);
     if (!hex::decode_strict(blob_hex, blob.size(), (uint8_t *)&blob[0])) return false;
-    DATA_BLOB in = {(DWORD)blob.size(), (BYTE *)&blob[0]}, extra = purpose(), out = {};
+    DATA_BLOB in = {(DWORD)blob.size(), (BYTE *)&blob[0]}, extra = purpose(what), out = {};
     if (!CryptUnprotectData(&in, nullptr, &extra, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return false;
     bool ok = out.cbData == 32;
     if (ok) memcpy(seed, out.pbData, 32);
@@ -49,7 +59,7 @@ static bool unprotect(const char *blob_hex, uint8_t seed[32]) {
     return ok;
 }
 
-result read(const wchar_t *path, uint8_t seed[32], bool *plain, char key_id[17]) {
+result read(const wchar_t *path, uint8_t seed[32], bool *plain, char key_id[17], kind what) {
     if (plain) *plain = false;
     if (key_id) key_id[0] = 0;
     FILE *in = _wfopen(path, L"r");
@@ -59,13 +69,13 @@ result read(const wchar_t *path, uint8_t seed[32], bool *plain, char key_id[17])
     result got = DAMAGED;
     while (fgets(line, sizeof line, in)) {
         line[strcspn(line, "\r\n")] = 0;
-        if (first && strspn(line, "0123456789abcdefABCDEF") == 64 && strspn(line + 64, " \t") == strlen(line + 64) &&
+        if (first && what == PLAYER && strspn(line, "0123456789abcdefABCDEF") == 64 && strspn(line + 64, " \t") == strlen(line + 64) &&
             hex::decode_strict(line, 32, seed)) {
             if (plain) *plain = true;
             got = OK;
             break;
         }
-        if (first) ours = !strcmp(line, HEADER);
+        if (first) ours = !strcmp(line, KINDS[what].header);
         first = false;
         if (!ours) break;
         if (!strncmp(line, "dpapi ", 6)) memcpy(blob, line + 6, strlen(line + 6) + 1);
@@ -76,7 +86,7 @@ result read(const wchar_t *path, uint8_t seed[32], bool *plain, char key_id[17])
     if (ours && blob[0] && id[0]) {
         got = LOCKED;
         char opened[17];
-        if (unprotect(blob, seed)) {
+        if (unprotect(blob, seed, what)) {
             id_of(seed, opened);
             got = strcmp(opened, id) ? DAMAGED : OK;
         }
@@ -105,9 +115,9 @@ static void close_to_others(const wchar_t *path) {
     CloseHandle(token);
 }
 
-bool write(const wchar_t *path, const uint8_t seed[32]) {
-    DATA_BLOB in = {32, (BYTE *)seed}, extra = purpose(), out = {};
-    if (!CryptProtectData(&in, L"opentruck player key", &extra, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return false;
+bool write(const wchar_t *path, const uint8_t seed[32], kind what) {
+    DATA_BLOB in = {32, (BYTE *)seed}, extra = purpose(what), out = {};
+    if (!CryptProtectData(&in, KINDS[what].title, &extra, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return false;
     std::string blob(out.cbData * 2 + 1, 0);
     hex::encode(out.pbData, out.cbData, &blob[0]);
     LocalFree(out.pbData);
@@ -116,13 +126,12 @@ bool write(const wchar_t *path, const uint8_t seed[32]) {
     std::wstring tmp = std::wstring(path) + L".tmp";
     FILE *file = _wfopen(tmp.c_str(), L"w");
     if (!file) return false;
-    fprintf(file, "%s\ndpapi %s\nid %s\n# opentruck player key: proves who you are to servers (roles, bans). It only works for this Windows "
-                  "account. To move or back it up: F2, Settings, Player key, Export key.\n", HEADER, blob.c_str(), id);
+    fprintf(file, "%s\ndpapi %s\nid %s\n%s\n", KINDS[what].header, blob.c_str(), id, KINDS[what].note);
     bool ok = !ferror(file) && !fflush(file);
     ok = fclose(file) == 0 && ok;
     uint8_t check[32];
     bool plain;
-    ok = ok && read(tmp.c_str(), check, &plain) == OK && !plain && !memcmp(check, seed, 32);
+    ok = ok && read(tmp.c_str(), check, &plain, nullptr, what) == OK && !plain && !memcmp(check, seed, 32);
     SecureZeroMemory(check, sizeof check);
     if (ok) close_to_others(tmp.c_str());
     ok = ok && MoveFileExW(tmp.c_str(), path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);

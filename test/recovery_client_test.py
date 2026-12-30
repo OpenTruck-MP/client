@@ -2,7 +2,7 @@
 
   python test/recovery_client_test.py <recovery_client.exe> <opentruck_server.exe>
 
-Uses ports 43235 to 43237. Prints PASS/FAIL per check, exit code = failures. About 25 s.
+Uses ports 43235 to 43238. Prints PASS/FAIL per check, exit code = failures. About 25 s.
 """
 import os, re, shutil, subprocess, sys, tempfile, threading, time
 
@@ -64,6 +64,40 @@ def test_story():
     check(new["id"] and new["said"] == 1 and "%s (now %s)" % (first["key"], new["key"]) in text(srv + "/server.log"), "on a new PC the code gives that PC's key the account", new["out"])
 
 
+def test_device():  # --staff-devices: the role only counts on the PC that the host allowed
+    srv = start(43238, "--staff-devices", "on")
+    says = lambda got: int((re.search(r"DEVICE (\d+)", got["out"]) or [0, -1])[1])
+    first = play("staff", 43238)
+    check(says(first) == 1, "device: no role, nothing to allow", first["out"])
+
+    def cmd(line):
+        with open(srv + "/cmd.new", "w") as f:
+            f.write(line + "\n")
+        os.replace(srv + "/cmd.new", srv + "/cmd.txt")
+        time.sleep(0.8)
+
+    cmd("role define owner #ff0000")
+    cmd("role set %s owner" % first["key"])
+    got = []
+    playing = threading.Thread(target=lambda: got.append(play("staff", 43238, seconds=5)))
+    playing.start()
+    time.sleep(2)
+    line = re.search(r"device allow \d+ [0-9a-f]{16}", text(srv + "/server.log"))
+    check(line, "device: a new PC waits and the host reads what to type", text(srv + "/server.log")[-600:])
+    cmd(line[0])
+    playing.join()
+    check(says(got[0]) == 2, "device: allowed while playing", got[0]["out"])
+    os.makedirs(os.path.join(folder, "copy"))
+    shutil.copy(os.path.join(folder, "staff", "identity.key"), os.path.join(folder, "copy"))
+    copy = play("copy", 43238)
+    check(copy["id"] and copy["key"] == first["key"] and says(copy) == 3, "device: the same player key without device.key has to wait", copy["out"])
+    check(says(play("staff", 43238)) == 2, "device: the allowed PC keeps its role after a restart of the game")
+    with open(os.path.join(folder, "staff", "device.key"), "w") as f:
+        f.write("rubbish")
+    broken = play("staff", 43238)
+    check(broken["id"] and says(broken) == 3 and says(play("staff", 43238)) == 3, "device: a damaged file is replaced and has to wait again", broken["out"])
+
+
 def test_young():
     start(43236)
     first = play("a", 43236, "make")
@@ -72,7 +106,7 @@ def test_young():
 
 
 try:
-    tests = [threading.Thread(target=t) for t in (test_story, test_young)]
+    tests = [threading.Thread(target=t) for t in (test_story, test_young, test_device)]
     [t.start() for t in tests]
     [t.join() for t in tests]
 finally:

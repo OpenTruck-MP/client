@@ -46,6 +46,7 @@
 #include "game.h"
 #include "quat.h"
 #include "hook.h"
+#include "net/device_key.h"
 #include "net/identity.h"
 #include "net/net.h"
 #include "world/props.h"
@@ -515,6 +516,7 @@ extern "C" __declspec(dllexport) int ot_core_init(const ot_host *host) {
     g_host->log("[core] init (build " OT_GIT_REV ", compiled " __DATE__ " " __TIME__ ")");
     net::set_log(g_host->log);
     identity::init(g_host);  // player key for roles and bans (docs/04 "Player keys and roles")
+    device_key::init(g_host);
     config_load();
     persist_open();
     persist_restore();

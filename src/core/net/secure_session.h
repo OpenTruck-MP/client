@@ -39,6 +39,7 @@ void seal(const uint8_t *packet, int len, uint32_t *send_seq, void (*send)(const
 
 trouble problem();                  // since begin()
 void trust();                       // the player says it's fine: take the new key, or the old login
+bool prove_device(const uint8_t secret[32], otp::device_body *out);  // DEVICE for this session (shared/device.h). false = not sealed
 void server_id(char out[33]);       // the key of the server we're on, for people to compare. "" = none
 
 }  // namespace secure_session

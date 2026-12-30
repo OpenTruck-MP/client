@@ -11,6 +11,7 @@
 #include "monocypher.h"
 #include "secure_session.h"
 #include "server_password.h"
+#include "shared/device.h"
 #include "shared/hex.h"
 #include "shared/password.h"
 #include "shared/secure.h"
@@ -129,12 +130,14 @@ void joined_with(const uint8_t *body, int body_len) {
 void on_retry(const uint8_t *body, int body_len) {
     if (body_len >= otp::COOKIE_SIZE) memcpy(g_cookie, body, otp::COOKIE_SIZE);
 }
+static uint8_t g_both[secure::HASH];  // the transcript of the session we're in
 // Everything for SECURE_AUTH is there. proof: of the password, zeros = none
 static void finish(const uint8_t master[secure::HASH], const uint8_t both[secure::HASH], const uint8_t proof[otp::AUTH_PASSWORD_SIZE],
                    const uint8_t secret_key[64], const uint8_t public_key[32], const uint8_t **auth_out, int *auth_len) {
     secure::make_auth(master, both, secret_key, public_key, proof, g_auth);
     secure::start(master, both, g_auth, sizeof g_auth, false, &g_session);
     crypto_wipe(g_secret, sizeof g_secret);
+    memcpy(g_both, both, sizeof g_both);
     g_have_master = g_have_server_key = true;
     *auth_out = auth(auth_len);
 }
@@ -239,6 +242,10 @@ void trust() {
         save_known();
     }
     g_problem = NONE;
+}
+bool prove_device(const uint8_t secret[32], otp::device_body *out) {
+    if (g_sealed && g_have_server_key) device::prove(secret, g_server_key, g_both, out);
+    return g_sealed && g_have_server_key;
 }
 void server_id(char out[33]) {
     out[0] = 0;
