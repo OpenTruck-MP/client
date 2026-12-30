@@ -12,7 +12,9 @@
 //   ui = ((v.x/v.w + 1)/2 * |r0-r1| + r0, (v.y/v.w + 1)/2 * |r2-r3| + r2)   (r = ctx+0x20..0x2c, clip ctx+0x30..0x3c)
 // The detour copies those fields after each call; the overlay (render thread) projects the players with the copies.
 //
-// `mapdots on|off | self on|off | flip on|off | dump`  (self: also draw our own truck, to check against the game's arrow;
+// The host's zones go under the dots (mapzones.cpp).
+//
+// `mapdots on|off | self on|off | flip on|off | zones on|off | dump`  (self: also draw our own truck, to check against the game's arrow;
 // flip: UI y is up (default) or down; dump: the maps drawn in the last second)
 #include <windows.h>
 #include <stdio.h>
@@ -26,6 +28,7 @@
 #include "../core_internal.h"
 #include "ui.h"
 #include "mapdots.h"
+#include "mapzones.h"
 #include "shared/otp.h"
 
 using namespace game;
@@ -140,8 +143,8 @@ static bool offscreen(const map_view &view) {
     return view.rect[0] == 0.0f && view.rect[2] == 0.0f && view.rect[1] == view.rect[3] && view.rect[1] >= 256.0f;
 }
 
-// World (x, z) -> UI units of the view. False when outside the map's clip rect. Pure math (any thread).
-static bool project(const map_view &view, double world_x, double world_z, float out[2]) {
+// World (x, z) -> the view's clip space, UI units from there. Pure math (any thread).
+static map_point to_clip(const map_view &view, double world_x, double world_z) {
     float x = (float)world_x, z = (float)world_z;
     if (*(const uint8_t *)game_addr(INSET_FLAG) && x >= -60720.0f && x <= -31100.0f && z >= -56315.0f && z <= -5450.0f) {
         x = x * 0.75f - 8332.5f;
@@ -162,11 +165,25 @@ static bool project(const map_view &view, double world_x, double world_z, float 
         const float *m = view.matrix + row * 4;
         v[row] = m[0] * in[0] + m[1] * in[1] + m[2] * in[2] + m[3] * in[3];
     }
-    if (v[3] != 0.0f)
-        for (float &c : v) c /= v[3];
-    out[0] = (v[0] + 1.0f) * 0.5f * fabsf(view.rect[0] - view.rect[1]) + view.rect[0];
-    out[1] = (v[1] + 1.0f) * 0.5f * fabsf(view.rect[2] - view.rect[3]) + view.rect[2];
+    return {v[0], v[1], v[3]};
+}
+static ImVec2 to_units(const map_view &view, const map_point &p) {
+    float w = p.w != 0.0f ? p.w : 1.0f;
+    return ImVec2((p.x / w + 1.0f) * 0.5f * fabsf(view.rect[0] - view.rect[1]) + view.rect[0],
+                  (p.y / w + 1.0f) * 0.5f * fabsf(view.rect[2] - view.rect[3]) + view.rect[2]);
+}
+static bool project(const map_view &view, double world_x, double world_z, float out[2]) {  // false = outside the map's clip rect
+    ImVec2 at = to_units(view, to_clip(view, world_x, world_z));
+    out[0] = at.x;
+    out[1] = at.y;
     return out[0] >= view.clip[0] && out[0] < view.clip[1] && out[1] >= view.clip[2] && out[1] < view.clip[3];
+}
+
+map_point map_to_clip(const map_canvas &canvas, double world_x, double world_z) { return to_clip(*canvas.view, world_x, world_z); }
+map_point map_middle(const map_canvas &canvas) { return to_clip(*canvas.view, canvas.view->centre[0], canvas.view->centre[2]); }
+ImVec2 map_to_screen(const map_canvas &canvas, const map_point &point) {
+    ImVec2 at = to_units(*canvas.view, point);
+    return ImVec2(at.x * canvas.px_per_unit, canvas.flip ? canvas.screen_h - at.y * canvas.px_per_unit : at.y * canvas.px_per_unit);
 }
 
 // ---- styles (MAP_STYLE, game thread) ----
@@ -214,6 +231,7 @@ static ui_shared<dot_snapshot> g_snapshot;
 
 void mapdots_frame(const ot_state *s) {
     hook_tick();
+    mapzones_frame();
     static dot_snapshot snapshot;
     snapshot.count = 0;
     if (g_enabled && g_self) snapshot.dots[snapshot.count++] = {s->x, s->z, 0xffd020, "(you)"};
@@ -237,11 +255,11 @@ void mapdots_frame(const ot_state *s) {
 // ---- render thread ----
 static ImU32 rgb_color(uint32_t rgb, int alpha) { return IM_COL32((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff, alpha); }
 
-static void draw_dots(const ot_ui_ctx *ui) {
+static void draw_maps(const ot_ui_ctx *ui) {
     if (!g_enabled || !g_hook.target) return;
     static dot_snapshot snapshot;
     static map_view views[VIEW_MAX];
-    if (!g_snapshot.read(&snapshot) || !snapshot.count) return;
+    if (!g_snapshot.read(&snapshot)) return;
     AcquireSRWLockShared(&g_view_lock);
     memcpy(views, g_views, sizeof views);
     ReleaseSRWLockShared(&g_view_lock);
@@ -260,7 +278,11 @@ static void draw_dots(const ot_ui_ctx *ui) {
         bool big = w > UI_HEIGHT * ui->screen_w / ui->screen_h * 0.45f;  // the world map: bigger dots and names
         if (now - view.tick > VIEW_TTL_MS && !(big && widget_alive(view))) continue;
         float y0 = to_px_y(view.clip[2]), y1 = to_px_y(view.clip[3]);
-        draw->PushClipRect(ImVec2(to_px_x(view.clip[0]), fminf(y0, y1)), ImVec2(to_px_x(view.clip[1]), fmaxf(y0, y1)), true);
+        map_canvas canvas = {draw, &view, big, scale, px_per_unit, ui->screen_h, g_flip};
+        canvas.clip_min = ImVec2(to_px_x(view.clip[0]), fminf(y0, y1));
+        canvas.clip_max = ImVec2(to_px_x(view.clip[1]), fmaxf(y0, y1));
+        draw->PushClipRect(canvas.clip_min, canvas.clip_max, true);
+        mapzones_draw(canvas);
         float radius = (big ? 6.0f : 4.5f) * scale;
         for (int i = 0; i < snapshot.count; i++) {
             const dot &d = snapshot.dots[i];
@@ -331,8 +353,9 @@ void mapdots_cmd(const char *args) {
     if (!strcmp(args, "on") || !strcmp(args, "off")) onoff(args, &g_enabled);
     else if (!strncmp(args, "self", 4)) onoff(args + 4, &g_self);
     else if (!strncmp(args, "flip", 4)) onoff(args + 4, &g_flip);
+    else if (!strncmp(args, "zones", 5)) return mapzones_cmd(args + 5);
     else if (*args && strcmp(args, "dump")) {
-        g_host->log("[mapdots] usage: mapdots on|off | self on|off | flip on|off | dump");
+        g_host->log("[mapdots] usage: mapdots on|off | self on|off | flip on|off | zones on|off | dump");
         return;
     }
     dump();
@@ -341,11 +364,13 @@ void mapdots_cmd(const char *args) {
 void mapdots_init(const ot_host *host) {
     g_host = host;
     net::set_map_style_handler(on_map_style);
-    ui_register(draw_dots);
+    mapzones_init(host);
+    ui_register(draw_maps);
 }
 
 void mapdots_shutdown() {
-    ui_unregister(draw_dots);
+    ui_unregister(draw_maps);
+    mapzones_shutdown();
     net::set_map_style_handler(nullptr);
     mapdots_unhook();
 }
