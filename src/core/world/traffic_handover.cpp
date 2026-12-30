@@ -289,7 +289,17 @@ bool traffic_own_despawn(void *car) {
 bool traffic_handover_enabled() { return g_enabled; }
 
 // ---- the network side ----
+// Cars we took, to say done again when the server didn't hear it (it offers them again then).
+static struct { uint16_t from; uint32_t car, new_car; double at; } g_took[32];
+static int g_took_next;
+
 static void on_offer(const otp::traffic_handover_body &offer) {
+    for (auto &took : g_took)
+        if (took.new_car && took.from == offer.from && took.car == offer.car && g_now - took.at < 60) {
+            otp::traffic_handover_body again = {otp::TH_DONE, took.from, took.car, took.new_car};
+            net::send_traffic_raw(otp::TRAFFIC_HANDOVER, &again, sizeof again);
+            return;
+        }
     const char *why = nullptr;
     int slot = -1;
     traffic_lane lane;
@@ -313,6 +323,7 @@ static void on_offer(const otp::traffic_handover_body &offer) {
         g_host->log("[traffic] handover: refused car %u of player %u: %s", offer.car, offer.from, why);
     } else {
         g_taken++;
+        g_took[g_took_next++ % 32] = {offer.from, offer.car, new_car, g_now};
         g_host->log("[traffic] handover: took car %u of player %u as our car %u (lane %llx/%u, %.1f m along, %.1f m/s)", offer.car,
                     offer.from, new_car, (unsigned long long)lane.item, lane.lane, dist, speed);
     }
