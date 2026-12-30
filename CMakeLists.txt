@@ -159,6 +159,8 @@ target_link_libraries(net_selftest PRIVATE ws2_32 monocypher)
 # The same over a bad connection: test/loss_test.py runs it
 add_executable(loss_selftest test/loss_selftest.cpp src/core/net/net.cpp src/core/net/secure_session.cpp src/core/net/keyfile.cpp)
 target_link_libraries(loss_selftest PRIVATE ws2_32 monocypher)
+add_executable(long_list test/long_list.cpp src/core/net/net.cpp src/core/net/secure_session.cpp src/core/net/keyfile.cpp)  # test/long_list_test.py
+target_link_libraries(long_list PRIVATE ws2_32 monocypher)
 
 # Which server the client believes: test/secure_client_test.py runs it
 add_executable(secure_client test/secure_client.cpp src/core/net/net.cpp src/core/net/secure_session.cpp src/core/net/keyfile.cpp)

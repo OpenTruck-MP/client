@@ -892,29 +892,56 @@ static int pack_part(int kind, int first, int *count) {
     *count = in_part;
     return first + in_part;
 }
-static void send_accessories(int kind) {
-    if (!g_local_acc_known[kind]) return;
+static int parts_of(int kind) {
     int parts = 0, in_part;
-    for (int next = 0;;) {  // count the parts first: every part carries the total
+    for (int next = 0;;) {
         next = pack_part(kind, next, &in_part);
         parts++;
-        if (next >= g_local_acc_count[kind] || !in_part) break;
+        if (next >= g_local_acc_count[kind] || !in_part) return parts;
     }
-    int entry = 0;
-    for (int part = 0; part < parts; part++) {
-        uint8_t packet[otp::MAX_PACKET];
-        int len = otp::write_header(packet, otp::ACCESSORIES, ++g_send_seq, g_my_id);
-        int end = pack_part(kind, entry, &in_part);
-        otp::acc_head head = {g_local_acc_hash[kind], (uint8_t)kind, (uint8_t)part, (uint8_t)parts, (uint8_t)in_part};
-        memcpy(packet + len, &head, sizeof head);
-        len += sizeof head;
-        for (; entry < end; entry++) {
-            int path_len = (int)strlen(g_local_acc_paths[kind][entry]);
-            packet[len++] = (uint8_t)path_len;
-            memcpy(packet + len, g_local_acc_paths[kind][entry], path_len);
-            len += path_len;
+}
+// Our two lists go out part by part. Servers take 24 parts at once and then 3 a second (older ones), and a long list has 26: over that they
+// drop them, always the same ones at the end. So we stay below it, and one round takes longer when the lists are long.
+constexpr double ACC_BURST = 20, ACC_PER_S = 2.5;
+static struct {
+    bool sending;
+    int kind, part, entry;  // the next one
+    double budget = ACC_BURST, at;
+} g_acc_round;
+static void send_accessory_part(int kind, int part, int *entry) {
+    int in_part, parts = parts_of(kind);
+    uint8_t packet[otp::MAX_PACKET];
+    int len = otp::write_header(packet, otp::ACCESSORIES, ++g_send_seq, g_my_id);
+    int end = pack_part(kind, *entry, &in_part);
+    otp::acc_head head = {g_local_acc_hash[kind], (uint8_t)kind, (uint8_t)part, (uint8_t)parts, (uint8_t)in_part};
+    memcpy(packet + len, &head, sizeof head);
+    len += sizeof head;
+    for (; *entry < end; ++*entry) {
+        int path_len = (int)strlen(g_local_acc_paths[kind][*entry]);
+        packet[len++] = (uint8_t)path_len;
+        memcpy(packet + len, g_local_acc_paths[kind][*entry], path_len);
+        len += path_len;
+    }
+    send_packet(packet, len);
+}
+static void accessories_poll(double now) {
+    auto &round = g_acc_round;
+    round.budget = fmin(ACC_BURST, round.budget + fmax(0, now - round.at) * ACC_PER_S);
+    round.at = now;
+    if (!g_next_acc_send) round.sending = false;  // a new list, or we just joined: from the start
+    if (!round.sending && now >= g_next_acc_send) {
+        g_next_acc_send = now + 5;
+        round.sending = true;
+        round.kind = round.part = round.entry = 0;
+    }
+    while (round.sending && round.budget >= 1) {
+        if (g_local_acc_known[round.kind]) {
+            round.budget -= 1;
+            send_accessory_part(round.kind, round.part++, &round.entry);
         }
-        send_packet(packet, len);
+        if (g_local_acc_known[round.kind] && round.entry < g_local_acc_count[round.kind]) continue;
+        round.part = round.entry = 0;
+        round.sending = ++round.kind < 2;
     }
 }
 
@@ -1571,11 +1598,7 @@ void poll(double now) {
         prop_requests_poll(now);
         recovery_poll(now);
         ping_poll(now);
-        if (now >= g_next_acc_send) {
-            g_next_acc_send = now + 5;
-            send_accessories(0);
-            send_accessories(1);
-        }
+        accessories_poll(now);
         if (now - g_last_send >= 1.0) send_msg(otp::KEEPALIVE);  // nothing else sent for a second
     }
     // A remote whose states stopped (its PLAYER_REMOVE got lost): drop it. If it's still there, the server's 5 s roster
