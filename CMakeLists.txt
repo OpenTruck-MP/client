@@ -122,6 +122,9 @@ add_executable(rules_selftest test/rules_selftest.cpp)
 add_executable(zones_selftest test/zones_selftest.cpp)
 # What the server browser reads from a server's answer (ui/server_info.h)
 add_executable(servers_selftest test/servers_selftest.cpp)
+# The SRV lookup (net/srv.h): build\client\<Config>\srv_selftest.exe [full record name to ask DNS for]
+add_executable(srv_selftest test/srv_selftest.cpp src/core/net/srv.cpp)
+target_link_libraries(srv_selftest PRIVATE ws2_32)
 
 # Offline test of the player count and job reports (net/stats.h), run by test/stats_test.py
 add_executable(stats_selftest test/stats_selftest.cpp src/core/net/stats.cpp src/common/otupd.cpp)
