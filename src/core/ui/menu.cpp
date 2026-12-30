@@ -20,6 +20,7 @@
 #include "../net/logsend.h"
 #include "../net/identity.h"
 #include "../net/server_password.h"
+#include "../net/srv.h"
 #include "../net/recovery_key.h"
 #include "shared/otp.h"
 #include "shared/games.h"
@@ -244,12 +245,12 @@ static unsigned g_servers_seq;
 static bool in_game(const menu_snapshot &snap) { return snap.tick && GetTickCount64() - snap.tick < 1500; }
 
 static void join(const menu_snapshot &snap, const char *host, uint16_t port) {
-    char command[200], port_text[8];
+    char command[200], port_text[8] = "";  // port 0 = none given: the domain says which (net/srv.h)
     if (snap.active) ui_post_command("net disconnect");
     snprintf(command, sizeof command, "net connect %s %u %s", host, port, g_name);
     ui_post_command(command);
     // remember it: auto-connect rejoins this server next time
-    snprintf(port_text, sizeof port_text, "%u", port);
+    if (port) snprintf(port_text, sizeof port_text, "%u", port);
     ui_config_write("server", host);
     ui_config_write("port", port_text);
     ui_post_command("config refresh");
@@ -405,15 +406,12 @@ static float draw_status_bar(const ot_ui_ctx *ui, const menu_snapshot &snap) {
 // ---- Add server popup ----
 static void add_server_popup() {
     static char host[64], port[8];
-    if (ImGui::IsWindowAppearing()) {
-        host[0] = 0;
-        snprintf(port, sizeof port, "%u", otp::DEFAULT_PORT);
-    }
+    if (ImGui::IsWindowAppearing()) host[0] = port[0] = 0;
     const ui_fonts &fonts = ui_font();
     ImGui::PushFont(fonts.bold, 22);
     ImGui::TextUnformatted("Add a server");
     ImGui::PopFont();
-    label(fonts.regular, 15, ui_col::MUTED, "It goes into your favourites and stays in the list.");
+    label(fonts.regular, 15, ui_col::MUTED, "It goes into your favourites and stays in the list. Leave the port empty if you didn't get one.");
     ImGui::Spacing();
     ImGui::SetNextItemWidth(scaled(300));
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
@@ -422,8 +420,13 @@ static void add_server_popup() {
     ImGui::SetNextItemWidth(scaled(90));
     ImGui::InputTextWithHint("##port", "Port", port, sizeof port, ImGuiInputTextFlags_CharsDecimal);
     ImGui::Spacing();
+    if (char *colon = strchr(host, ':')) {  // pasted as host:port
+        snprintf(port, sizeof port, "%.7s", colon + 1);
+        *colon = 0;
+        ImGui::SetKeyboardFocusHere(-1);
+    }
     int port_number = atoi(port);
-    bool ok = host[0] && port_number > 0 && port_number < 65536;
+    bool ok = host[0] && (port[0] ? port_number > 0 && port_number < 65536 : true);
     if (button("Add", scaled_vec(120, 0), BUTTON_ACCENT, ok) || (ok && ImGui::IsKeyPressed(ImGuiKey_Enter))) {
         servers::add_favorite(host, (uint16_t)port_number);
         ImGui::CloseCurrentPopup();
@@ -679,7 +682,7 @@ static void server_card(const menu_snapshot &snap, const servers::entry &entry, 
     if (desc[0]) {
         text_fit(draw, fonts.regular, 15, ImVec2(text_x, pos.y + scaled(42)), ui_col::MUTED, desc, max_w);
     } else {
-        snprintf(text, sizeof text, "%s:%u", entry.host, entry.port);
+        snprintf(text, sizeof text, "%s", srv::address(entry.host, entry.port).c_str());
         text_fit(draw, fonts.regular, 15, ImVec2(text_x, pos.y + scaled(42)), ui_col::DIM, text, max_w);
     }
 
@@ -820,7 +823,7 @@ static void page_servers(const menu_snapshot &snap) {
     if (ImGui::BeginPopup("card_ctx")) {
         if (menu_index >= 0 && menu_index < g_servers.count) {
             const servers::entry &entry = g_servers.entries[menu_index];
-            ImGui::TextDisabled("%s:%u", entry.host, entry.port);
+            ImGui::TextDisabled("%s", srv::address(entry.host, entry.port).c_str());
             ImGui::Separator();
             if (ImGui::MenuItem(entry.favorite ? "Remove from favourites" : "Add to favourites")) {
                 if (entry.favorite) servers::remove_favorite(entry.host, entry.port);
@@ -829,9 +832,7 @@ static void page_servers(const menu_snapshot &snap) {
             std::string address_key = server_password::address_of(entry.host, entry.port);
             if (server_password::get(address_key, nullptr) && ImGui::MenuItem("Forget the password")) server_password::forget(address_key);
             if (ImGui::MenuItem("Copy address")) {
-                char address[96];
-                snprintf(address, sizeof address, "%s:%u", entry.host, entry.port);
-                ImGui::SetClipboardText(address);
+                ImGui::SetClipboardText(srv::address(entry.host, entry.port).c_str());
             }
         }
         ImGui::EndPopup();

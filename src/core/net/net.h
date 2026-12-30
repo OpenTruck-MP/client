@@ -27,7 +27,7 @@ typedef void (*log_fn)(const char *fmt, ...);
 void set_log(log_fn fn);
 
 // host: IPv4 literal, "localhost" or a hostname (resolved asynchronously; joining starts once it resolves).
-// nonce 0 = pick a random one.
+// port 0 = none given: the domain's SRV record says which server and port (srv.h), else it's 42870. nonce 0 = pick a random one.
 bool connect(const char *host, uint16_t port, const char *name, uint32_t nonce, double now);
 // The secure login (net/secure_session.h). untrusted(): we stopped because the server isn't the one we know from before.
 constexpr uint8_t REFUSED_UNTRUSTED = 0xfe;  // refused(), next to otp::RF_*

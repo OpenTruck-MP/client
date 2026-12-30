@@ -9,6 +9,7 @@
 
 #include "servers.h"
 #include "../net/server_password.h"
+#include "../net/srv.h"
 #include "../../common/otupd.h"
 
 namespace servers {
@@ -166,7 +167,6 @@ static bool read_number(json_reader &json, double *value) {
 
 static bool parse_server(json_reader &json, entry *out) {
     memset(out, 0, sizeof *out);
-    out->port = otp::DEFAULT_PORT;
     if (!accept(json, '{')) return false;
     if (accept(json, '}')) return true;
     do {
@@ -320,8 +320,8 @@ static void load_favorites() {
     char line[160];
     while (g_favorite_count < MAX && fgets(line, sizeof line, in)) {
         favorite fav = {};
-        unsigned port = otp::DEFAULT_PORT;
-        if (line[0] == '#' || sscanf(line, "%63s %u", fav.host, &port) < 1 || !port || port > 65535) continue;
+        unsigned port = 0;
+        if (line[0] == '#' || sscanf(line, "%63s %u", fav.host, &port) < 1 || port > 65535) continue;
         fav.port = (uint16_t)port;
         g_favorites[g_favorite_count++] = fav;
     }
@@ -333,8 +333,11 @@ static void save_favorites() {
     data_path(path, sizeof path, "favorites.txt");
     FILE *out = fopen(path, "wt");
     if (!out) return;
-    fprintf(out, "# opentruck favourite servers: host port (edited by the in-game server browser)\n");
-    for (int i = 0; i < g_favorite_count; i++) fprintf(out, "%s %u\n", g_favorites[i].host, g_favorites[i].port);
+    fprintf(out, "# opentruck favourite servers: host port, or only the host (edited by the in-game server browser)\n");
+    for (int i = 0; i < g_favorite_count; i++) {
+        if (g_favorites[i].port) fprintf(out, "%s %u\n", g_favorites[i].host, g_favorites[i].port);
+        else fprintf(out, "%s\n", g_favorites[i].host);
+    }
     fclose(out);
 }
 
@@ -386,6 +389,27 @@ static void rebuild() {
     g_published.publish(g_current);
 }
 
+static bool resolve(const char *host, uint16_t port, sockaddr_in *out) {
+    addrinfo hints = {}, *result = nullptr;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    bool ok = getaddrinfo(host, nullptr, &hints, &result) == 0 && result;
+    if (ok) {
+        *out = *(sockaddr_in *)result->ai_addr;
+        out->sin_port = htons(port);
+    }
+    if (result) freeaddrinfo(result);
+    return ok;
+}
+// Where this server is: its SRV record when no port is given, else (or without a record) the name itself
+static bool find_server(const entry &server, sockaddr_in *out) {
+    srv::answer found;
+    if (!server.port && srv::find(server.host, &found))
+        for (int i = 0; i < found.count; i++)
+            if (resolve(found.targets[i].host, found.targets[i].port, out)) return true;
+    return resolve(server.host, server.port ? server.port : otp::DEFAULT_PORT, out);
+}
+
 // One ping round: INFO_REQ to everyone, a resend at 0.8 s to whoever hasn't answered, give up at 2 s.
 static void ping_round(SOCKET sock) {
     static uint32_t round;
@@ -398,18 +422,12 @@ static void ping_round(SOCKET sock) {
     uint64_t sent_at[MAX][2] = {};
     for (int i = 0; i < count; i++) {
         entry &server = g_current.entries[i];
-        addrinfo hints = {}, *result = nullptr;
-        hints.ai_family = AF_INET;
-        hints.ai_socktype = SOCK_DGRAM;
-        if (getaddrinfo(server.host, nullptr, &hints, &result) == 0 && result) {
-            to[i] = *(sockaddr_in *)result->ai_addr;
-            to[i].sin_port = htons(server.port);
+        if (find_server(server, &to[i])) {
             resolved[i] = true;
         } else {
             server.state = Q_BAD_HOST;
             done[i] = true;
         }
-        if (result) freeaddrinfo(result);
         if (g_stop) return;
     }
     auto send_one = [&](int i, int attempt) {

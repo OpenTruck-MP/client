@@ -20,6 +20,7 @@
 #include "../quat.h"
 #include "keyfile.h"
 #include "secure_session.h"
+#include "srv.h"
 #include "monocypher.h"
 
 namespace net {
@@ -51,6 +52,14 @@ static double g_resolve_retry;    // resolution failed: try again at this time
 static OVERLAPPED g_resolve_overlapped;
 static PADDRINFOEXW g_resolve_result;
 static HANDLE g_resolve_cancel_handle;
+// A domain without a port: its SRV record first (srv.h), then the name in there is resolved like any other
+static struct {
+    srv::lookup lookup;
+    srv::answer found;  // count 0 = no record: the domain itself
+    int at;             // the target we use
+    std::string said;   // last logged, so trying again and again isn't in the log
+} g_srv;
+static bool finding() { return g_srv.lookup.running() || g_resolving || g_resolve_retry; }  // no address yet
 static bool resolve_literal(const char *host, in_addr *out) {
     const char *ip = !_stricmp(host, "localhost") ? "127.0.0.1" : host;
     return inet_pton(AF_INET, ip, out) == 1;
@@ -67,8 +76,8 @@ static void resolve_cancel() {
     g_resolving = false;
 }
 static bool resolve_start(const char *host) {
-    wchar_t host_w[128];
-    if (!MultiByteToWideChar(CP_UTF8, 0, host, -1, host_w, 128)) return false;
+    wchar_t host_w[srv::MAX_HOST];
+    if (!MultiByteToWideChar(CP_UTF8, 0, host, -1, host_w, srv::MAX_HOST)) return false;
     if (!g_resolve_overlapped.hEvent) g_resolve_overlapped.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     ResetEvent(g_resolve_overlapped.hEvent);
     g_resolve_result = nullptr;
@@ -973,11 +982,23 @@ static void accessories_poll(double now) {
     }
 }
 
+static void resolve_target(double now) {
+    const srv::target *target = g_srv.at < g_srv.found.count ? &g_srv.found.targets[g_srv.at] : nullptr;
+    g_server_addr.sin_port = htons(target ? target->port : g_session.port ? g_session.port : otp::DEFAULT_PORT);
+    if (resolve_start(target ? target->host : g_session.host)) return;
+    g_log("[net] %s; retrying in 10 s", g_last_error);
+    g_resolve_retry = now + 10;
+}
+static void find_server(double now) {
+    g_srv.found = {};
+    g_srv.at = 0;
+    if (g_session.port || !g_srv.lookup.start(g_session.host)) resolve_target(now);
+}
 bool connect(const char *host, uint16_t port, const char *name, uint32_t nonce, double now) {
     disconnect(true);
     memset(&g_server_addr, 0, sizeof g_server_addr);
     g_server_addr.sin_family = AF_INET;
-    g_server_addr.sin_port = htons(port);
+    g_server_addr.sin_port = htons(port ? port : otp::DEFAULT_PORT);
     g_refuse_reason = 0;
     g_last_error[0] = 0;
     g_join_tries = 0;
@@ -1036,27 +1057,26 @@ bool connect(const char *host, uint16_t port, const char *name, uint32_t nonce, 
     if (literal) {
         char ip[INET_ADDRSTRLEN];
         inet_ntop(AF_INET, &g_server_addr.sin_addr, ip, sizeof ip);
-        g_log("[net] connecting to %s:%u as '%s' (nonce %08x)", ip, port, name, nonce);
+        g_log("[net] connecting to %s:%u as '%s' (nonce %08x)", ip, ntohs(g_server_addr.sin_port), name, nonce);
         send_join(now);
     } else {
         g_log("[net] resolving %s ... (then join as '%s', nonce %08x)", host, name, nonce);
-        if (!resolve_start(host)) {
-            g_log("[net] %s; retrying in 10 s", g_last_error);
-            g_resolve_retry = now + 10;
-        }
+        g_srv.said.clear();
+        find_server(now);
     }
     return true;
 }
 
 // Resolution finished? Then start joining. Failure: retry every 10 s (DNS hiccups, no network yet).
 static void resolve_poll(double now) {
+    if (g_srv.lookup.running()) {
+        if (g_srv.lookup.poll(&g_srv.found)) resolve_target(now);
+        return;
+    }
     if (!g_resolving) {
         if (g_resolve_retry && now >= g_resolve_retry) {
             g_resolve_retry = 0;
-            if (!resolve_start(g_session.host)) {
-                g_log("[net] %s; retrying in 10 s", g_last_error);
-                g_resolve_retry = now + 10;
-            }
+            find_server(now);
         }
         return;
     }
@@ -1074,21 +1094,33 @@ static void resolve_poll(double now) {
         FreeAddrInfoExW(g_resolve_result);
         g_resolve_result = nullptr;
     }
+    const char *name = g_srv.at < g_srv.found.count ? g_srv.found.targets[g_srv.at].host : g_session.host;
     if (!ok) {
-        snprintf(g_last_error, sizeof g_last_error, "can't resolve '%s' (%d)", g_session.host, result);
+        snprintf(g_last_error, sizeof g_last_error, "can't resolve '%s' (%d)", name, result);
+        if (g_srv.at + 1 < g_srv.found.count) {
+            g_log("[net] %s; trying the next one", g_last_error);
+            g_srv.at++;
+            resolve_target(now);
+            return;
+        }
         g_log("[net] %s; retrying in 10 s", g_last_error);
         g_resolve_retry = now + 10;
         return;
     }
     char ip[INET_ADDRSTRLEN];
     inet_ntop(AF_INET, &g_server_addr.sin_addr, ip, sizeof ip);
-    g_log("[net] %s is %s; connecting", g_session.host, ip);
+    std::string is = srv::address(g_session.host, g_session.port) + " is ";
+    if (g_srv.found.count) is += srv::address(name, ntohs(g_server_addr.sin_port)) + " (SRV), ";
+    is += ip;
+    if (is != g_srv.said) g_log("[net] %s; connecting", is.c_str());
+    g_srv.said = is;
     g_last_receive = now;
     send_join(now);
 }
 
 void disconnect(bool send_leave) {
     resolve_cancel();
+    g_srv.lookup.cancel();
     g_resolve_retry = 0;
     if (g_socket == INVALID_SOCKET) return;
     if (send_leave && g_my_id) send_msg(otp::LEAVE);
@@ -1364,9 +1396,9 @@ void poll(double now) {
     info_poll(now);
     if (g_socket == INVALID_SOCKET) return;
     g_now = now;
-    if (g_resolving || g_resolve_retry) {  // no address yet: nothing to receive or send
+    if (finding()) {  // nothing to receive or send
         resolve_poll(now);
-        if (g_resolving || g_resolve_retry) {
+        if (finding()) {
             g_last_receive = now;
             return;
         }
@@ -1704,15 +1736,23 @@ void poll(double now) {
             remote.used = false;
         }
     if (now - g_last_receive > otp::TIMEOUT_MS / 1000.0) {
+        bool next = false;
         if (g_my_id) {
             g_log("[net] server silent for %.0f s; rejoining", now - g_last_receive);
             g_join_tries = 0;
         } else if (g_join_tries) {
             snprintf(g_last_error, sizeof g_last_error, "no answer from the server");
+            next = !g_session.port && srv::wanted(g_session.host);
         }
         join_from_start();
         clear_remotes("server timeout");
         g_last_receive = now;  // next report in another 5 s
+        if (next && g_srv.at + 1 < g_srv.found.count) {  // the next one in the record, a backup for example
+            g_srv.at++;
+            resolve_target(now);
+        } else if (next) {  // look again, maybe the host moved it
+            find_server(now);
+        }
     }
 }
 
@@ -2031,15 +2071,15 @@ const char *status_text() {
     static char text[200];
     if (g_socket == INVALID_SOCKET)
         snprintf(text, sizeof text, "offline%s%s", g_last_error[0] ? ": " : "", g_last_error);
-    else if (g_resolving)
+    else if (g_resolving || g_srv.lookup.running())
         snprintf(text, sizeof text, "resolving %s", g_session.host);
     else if (g_resolve_retry)
         snprintf(text, sizeof text, "waiting to resolve %s (%s)", g_session.host, g_last_error);
     else if (!g_my_id)
-        snprintf(text, sizeof text, "joining %s:%u (try %d)%s%s", g_session.host, g_session.port, g_join_tries,
+        snprintf(text, sizeof text, "joining %s (try %d)%s%s", srv::address(g_session.host, g_session.port).c_str(), g_join_tries,
                  g_last_error[0] ? ": " : "", g_last_error);
     else
-        snprintf(text, sizeof text, "joined %s:%u as player %u", g_session.host, g_session.port, g_my_id);
+        snprintf(text, sizeof text, "joined %s as player %u", srv::address(g_session.host, g_session.port).c_str(), g_my_id);
     return text;
 }
 uint8_t refused() { return g_refuse_reason; }

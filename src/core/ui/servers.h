@@ -4,10 +4,11 @@
 //
 // List: config.ini `server_list = <http(s) URL or file path>`, else https://client.opentruck.xyz/servers.json. The last good
 // download is kept in servers_cache.json and used when the URL can't be reached. Format (unknown keys are ignored):
-//   { "servers": [ { "name": "Home US West", "host": "1.2.3.4", "port": 42870,
+//   { "servers": [ { "name": "Home US West", "host": "1.2.3.4", "port": 42871,
 //                    "region": "US West", "description": "Freeroam, no AI traffic", "tag": "official" } ] }
+// port: leave it out for a domain with an SRV record (net/srv.h), or for 42870.
 // tag: "official" (we run it) or "verified" (someone we trust runs it), shown as a badge. It only comes from the list.
-// Favourites: favorites.txt, one `host port` per line (added from the UI).
+// Favourites: favorites.txt, one `host port` or `host` per line (added from the UI).
 #pragma once
 #include <stdint.h>
 #include "ui.h"
@@ -26,7 +27,7 @@ struct entry {
     char desc[128];
     char region[32];
     char host[64];
-    uint16_t port;
+    uint16_t port;          // 0 = none given
     bool listed, favorite;
     uint8_t tag;            // TAG_*, from the list
     uint8_t state;          // Q_*

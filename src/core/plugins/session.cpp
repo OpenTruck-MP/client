@@ -15,6 +15,7 @@
 #include "plugins.h"
 #include "plugins_internal.h"
 #include "../net/net.h"
+#include "../net/srv.h"
 #include "shared/hex.h"
 #include "../../common/otupd.h"  // sha256
 
@@ -52,7 +53,7 @@ enum stage { ST_IDLE, ST_ASK, ST_FETCH, ST_RUN, ST_FAILED };
 
 stage g_stage = ST_IDLE;
 uint16_t g_session;            // net::my_id() the state belongs to
-std::string g_server;          // "host:port" of that session
+std::string g_server;          // srv::address of that session
 std::vector<offer_entry> g_offer;
 uint32_t g_offer_hash;         // of the manifest entries (not the serial): unchanged = nothing to do
 std::vector<download> g_downloads;
@@ -389,8 +390,8 @@ void cplugins_frame(const ot_state *s) {
         g_server.clear();
     }
     net::persist session = {};
-    if (id && g_server.empty() && net::get_persist(&session) && session.host[0])  // consent is kept per "host:port"
-        g_server = std::string(session.host) + ":" + std::to_string(session.port);
+    if (id && g_server.empty() && net::get_persist(&session) && session.host[0])  // consent of older servers is kept per address
+        g_server = srv::address(session.host, session.port);
     api_frame(s);
     double now = runtime_now();
     if (g_stage == ST_FETCH) pump_downloads(now);

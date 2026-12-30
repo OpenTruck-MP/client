@@ -11,6 +11,7 @@
 #include "net/update.h"
 #include "net/logsend.h"
 #include "net/stats.h"
+#include "net/srv.h"
 #include "../common/otupd.h"  // OT_DEFAULT_UPDATE_URL
 #include "../common/ini.h"
 
@@ -44,7 +45,7 @@ static void config_default_name(char *out, size_t out_size) {
 void config_load() {
     memset(&g_config, 0, sizeof g_config);
     snprintf(g_config.host, sizeof g_config.host, "%s", otp::DEFAULT_SERVER);  // no server line = ours; empty value = don't connect
-    g_config.port = otp::DEFAULT_PORT;
+    g_config.port = 0;  // none given: an SRV record of the domain, or 42870
     g_config.autoconnect = true;
     g_remote_rv = g_config_remote_rv = true;
     g_remote_override = false;
@@ -68,7 +69,8 @@ void config_load() {
                     "# opentruck client settings (docs/04 \"Client\"). Edit, then `config reload` in cmd.txt (or restart).\n"
                     "# server: IPv4 address or hostname of an opentruck server (empty = don't connect)\n"
                     "server = %s\n"
-                    "port = %u\n"
+                    "# port: only if the host told you one\n"
+                    "port =\n"
                     "# name shown to other players (1..%d bytes)\n"
                     "name = %s\n"
                     "# 1 = join when you're in the game (a profile is loaded), leave on the main menu\n"
@@ -91,7 +93,7 @@ void config_load() {
                     "# on = your name and truck are on opentruck.xyz/map and you count in its stats, minimal = only counted,\n"
                     "# without a name or position, off = nothing is sent\n"
                     "public_map = on\n",
-                    otp::DEFAULT_SERVER, otp::DEFAULT_PORT, otp::MAX_NAME, g_config.name);
+                    otp::DEFAULT_SERVER, otp::MAX_NAME, g_config.name);
             fclose(file);
             g_host->log("[core] config: wrote defaults to %s", path);
         }
@@ -143,8 +145,8 @@ void config_load() {
     logsend::configure(update_url, upload_logs, g_config.name, key_id);
     net::set_map_share(on_map);
     stats::configure(counted, stats_url);
-    g_host->log("[core] config: server '%s' port %u name '%s' autoconnect %s remote_mode %s (a server's setting wins) sync %d",
-                g_config.host, g_config.port, g_config.name, g_config.autoconnect ? "on" : "off", g_config_remote_rv ? "rv" : "clone",
+    g_host->log("[core] config: server '%s' name '%s' autoconnect %s remote_mode %s (a server's setting wins) sync %d",
+                srv::address(g_config.host, g_config.port).c_str(), g_config.name, g_config.autoconnect ? "on" : "off", g_config_remote_rv ? "rv" : "clone",
                 net::sync_mode());
     if (!g_config_remote_rv) clone_mode_warn();
 }
@@ -177,12 +179,12 @@ void autoconnect_tick(double now) {
     if (!in_game || g_auto_paused || now < g_auto_next_try) return;
     uint8_t refused = net::refused();
     if (refused == net::REFUSED_UNTRUSTED) {
-        g_host->log("[core] auto: not joining, %s:%u isn't the server we know; auto-connect paused until `net trust`", g_config.host, g_config.port);
+        g_host->log("[core] auto: not joining, %s isn't the server we know; auto-connect paused until `net trust`", srv::address(g_config.host, g_config.port).c_str());
         g_auto_paused = true;
         return;
     }
     if (refused == otp::RF_PASSWORD) {
-        g_host->log("[core] auto: %s:%u wants a password; auto-connect paused until you join it from F2", g_config.host, g_config.port);
+        g_host->log("[core] auto: %s wants a password; auto-connect paused until you join it from F2", srv::address(g_config.host, g_config.port).c_str());
         g_auto_paused = true;
         return;
     }
@@ -198,6 +200,6 @@ void autoconnect_tick(double now) {
         return;
     }
     g_auto_next_try = now + 5;
-    g_host->log("[core] auto: connecting to %s:%u as '%s'", g_config.host, g_config.port, g_config.name);
+    g_host->log("[core] auto: connecting to %s as '%s'", srv::address(g_config.host, g_config.port).c_str(), g_config.name);
     g_auto_session = net::connect(g_config.host, g_config.port, g_config.name, 0, now);
 }

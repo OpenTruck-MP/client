@@ -21,6 +21,9 @@ int main(int argc, char **argv) {
     check(!srv::wanted("10.0.0.1") && !srv::wanted("localhost") && !srv::wanted("") && !srv::wanted(".com") && !srv::wanted("my-pc"), "IPs and LAN names aren't");
     check(!srv::wanted((std::string(200, 'a') + ".com").c_str()), "a name that's too long isn't");
 
+    check(srv::address("Example.com", 0) == "Example.com" && srv::address("example.com", 42870) == "example.com:42870", "with and without a port isn't the same");
+    check(srv::address("10.0.0.1", 0) == "10.0.0.1:42870" && srv::address("localhost", 0) == "localhost:42870", "except for an IP");
+
     char host[srv::MAX_HOST];
     check(srv::host_from_dns(L"play.example.com.", host) && !strcmp(host, "play.example.com"), "the dot at the end goes");
     check(!srv::host_from_dns(L".", host) && !srv::host_from_dns(L"", host) && !srv::host_from_dns(nullptr, host), "no server there");

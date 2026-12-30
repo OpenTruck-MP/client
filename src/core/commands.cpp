@@ -17,6 +17,7 @@
 #include "net/update.h"
 #include "net/logsend.h"
 #include "net/identity.h"
+#include "net/srv.h"
 #include "plugins/plugins.h"
 
 using namespace game;
@@ -58,8 +59,8 @@ static void cmd_net(const ot_state *s, const char *args) {
     char verb[64] = {0}, arg1[MAX_PATH] = {0}, arg2[64] = {0}, arg3[64] = {0};
     int count = sscanf(args, "%63s %259s %63s %63s", verb, arg1, arg2, arg3);
     if (count >= 2 && !strcmp(verb, "connect")) {  // connect <host> [port] [name]
-        int port = count >= 3 ? atoi(arg2) : otp::DEFAULT_PORT;
-        if (port <= 0 || port > 65535) {
+        int port = count >= 3 ? atoi(arg2) : 0;  // 0 = none given
+        if (port < 0 || port > 65535 || (count >= 3 && !port && strcmp(arg2, "0"))) {
             g_host->log("[core] net: bad port");
             return;
         }
@@ -82,7 +83,8 @@ static void cmd_net(const ot_state *s, const char *args) {
         }
     } else if (count >= 1 && !strcmp(verb, "info")) {  // info [host] [port]
         const char *host = count >= 2 ? arg1 : g_config.host;
-        int port = count >= 3 ? atoi(arg2) : g_config.port;
+        int port = count >= 3 ? atoi(arg2) : count >= 2 ? 0 : g_config.port;
+        if (!port) port = otp::DEFAULT_PORT;
         if (!host[0]) {
             g_host->log("[core] net: info <host> [port] (no server in config.ini)");
             return;
@@ -309,7 +311,7 @@ void run_command(const ot_state *s, char *line) {
             g_remote_override = true;
         }
     } else if (!strcmp(line, "config")) {
-        g_host->log("[core] config: server '%s' port %u name '%s' autoconnect %s%s; %s", g_config.host, g_config.port, g_config.name,
+        g_host->log("[core] config: server '%s' name '%s' autoconnect %s%s; %s", srv::address(g_config.host, g_config.port).c_str(), g_config.name,
                     g_config.autoconnect ? "on" : "off", g_auto_paused ? " (paused)" : "", net::status_text());
     } else if (!strcmp(line, "cargodump")) {
         cmd_cargodump();

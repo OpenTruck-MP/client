@@ -11,12 +11,16 @@
 #include <utility>
 
 #include "srv.h"
+#include "shared/otp.h"
 
 #pragma comment(lib, "dnsapi.lib")
 
 namespace srv {
 
-std::string address(const char *host, uint16_t port) { return port ? std::string(host) + ":" + std::to_string(port) : host; }
+std::string address(const char *host, uint16_t port) {
+    if (!port && wanted(host)) return host;
+    return std::string(host) + ":" + std::to_string(port ? port : otp::DEFAULT_PORT);
+}
 
 bool wanted(const char *host) {
     in_addr ip;
@@ -70,6 +74,20 @@ static uint32_t random_u32() {
     return value;
 }
 
+#ifdef OT_SRV_TEST  // test/secure_client: the records are in a file, "priority port host" per line
+bool find_record(const char *, answer *out) {
+    *out = {};
+    FILE *in = fopen(getenv("SRV_RECORDS") ? getenv("SRV_RECORDS") : "", "r");
+    if (!in) return false;
+    for (unsigned priority, port; out->count < MAX_TARGETS && fscanf(in, "%u %u %127s", &priority, &port, out->targets[out->count].host) == 3; out->count++) {
+        out->targets[out->count].priority = (uint16_t)priority;
+        out->targets[out->count].port = (uint16_t)port;
+    }
+    fclose(in);
+    sort(out, random_u32);
+    return out->count > 0;
+}
+#else
 bool find_record(const char *record, answer *out) {
     *out = {};
     wchar_t name[256];
@@ -89,6 +107,7 @@ bool find_record(const char *record, answer *out) {
     sort(out, random_u32);
     return out->count > 0;
 }
+#endif
 
 bool find(const char *host, answer *out) {
     *out = {};

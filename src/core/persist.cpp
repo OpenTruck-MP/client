@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "core_internal.h"
+#include "net/srv.h"
 
 using namespace game;
 
@@ -135,8 +136,8 @@ void persist_restore_net(double now) {
         g_move = MV_HOLD;
     }
     if (saved.connected) {
-        g_host->log("[core] net: reconnecting to %s:%u as '%s' after reload (slot -> player %u)", saved.session.host,
-                    saved.session.port, saved.session.name, g_net_player);
+        g_host->log("[core] net: reconnecting to %s as '%s' after reload (slot -> player %u)",
+                    srv::address(saved.session.host, saved.session.port).c_str(), saved.session.name, g_net_player);
         net::connect(saved.session.host, saved.session.port, saved.session.name, saved.session.nonce, now);
         // ours to end when the player leaves the game
         g_auto_session = g_config.autoconnect && !_stricmp(saved.session.host, g_config.host);

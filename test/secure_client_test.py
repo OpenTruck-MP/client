@@ -34,9 +34,9 @@ def stop(p):
     p.wait()
 
 
-def join(port, who, seconds=2.0, *more):
-    out = subprocess.run([client, "127.0.0.1", str(port), os.path.join(folder, who + ".key"), os.path.join(folder, who + ".known"), str(seconds), *more],
-                         capture_output=True, text=True, timeout=60, env={**os.environ, "SERVER_PASSWORDS": os.path.join(folder, who + ".passwords")}).stdout
+def join(port, who, seconds=2.0, *more, host="127.0.0.1", records=""):
+    out = subprocess.run([client, host, str(port), os.path.join(folder, who + ".key"), os.path.join(folder, who + ".known"), str(seconds), *more],
+                         capture_output=True, text=True, timeout=60, env={**os.environ, "SERVER_PASSWORDS": os.path.join(folder, who + ".passwords"), "SRV_RECORDS": os.path.join(folder, records or "none")}).stdout
     found = re.search(r"RESULT id=(\d+) joins=(\d+) server=(\S+) stopped=(\d)", out)
     if not found:
         return 0, 0, "-", False, out
@@ -274,9 +274,38 @@ def test_password_cheap():
     check(not got[0] and "joined from" not in text("q/server.log"), "somebody makes the key cheaper on the way: no login", got[4])
 
 
+def test_srv():
+    def records(name, *lines):
+        with open(os.path.join(folder, name), "w") as f:
+            f.write("\n".join(lines))
+    a = start(43232, "s", server, "--password", "abc")
+    records("one", "0 43232 localhost")
+    got = join(0, "kim", 4, "password", "abc", host="Play.example.test", records="one")
+    check(got[0] and "Play.example.test is localhost:43232 (SRV)" in got[4], "a domain without a port: joins where its SRV record says", got[4])
+    check("\nplay.example.test " in text("kim.known") and "\nplay.example.test " in text("kim.passwords"), "the server is remembered by what was typed", text("kim.known"))
+    check(join(0, "kim", 4, host="play.example.test", records="one")[0], "and its password too")
+    got = join(43233, "kim", 2, host="play.example.test", records="one")
+    check(not got[0] and "SRV" not in got[4], "with a port the record isn't used", got[4])
+    records("two", "10 43232 localhost", "0 43233 localhost")
+    got = join(0, "kim", 11, host="play.example.test", records="two")
+    check(got[0] and got[4].index("43233 (SRV)") < got[4].index("43232 (SRV)"), "the first one is off: the next one is tried", got[4])
+    records("moves", "0 43233 localhost")
+    out = []
+    t = threading.Thread(target=lambda: out.append(join(0, "kim", 14, host="play.example.test", records="moves")))
+    t.start()
+    time.sleep(3)
+    records("moves", "0 43232 localhost")
+    t.join()
+    check(out[0][0], "the record changes while it tries: it goes to the new place", out[0][4])
+    check(out[0][4].count("43233 (SRV)") == 1, "and the log says each place once", out[0][4])
+    stop(a)
+    got = join(0, "lea", 2, host="localhost")
+    check("127.0.0.1:42870" in got[4] and "SRV" not in got[4], "an address in the LAN isn't looked up", got[4])
+
+
 try:
     tests = [threading.Thread(target=t) for t in (test_known, test_old_server, test_between, test_lost, test_restart, test_password, test_password_old_login,
-                                              test_password_cheap)]
+                                              test_password_cheap, test_srv)]
     [t.start() for t in tests]
     [t.join() for t in tests]
 finally:
