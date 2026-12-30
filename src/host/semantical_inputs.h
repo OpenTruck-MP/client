@@ -90,7 +90,6 @@ static const semantical_input SEMANTICAL_INPUTS[] = {
     {"engbraketog", false},
     {"engbrakeup", false},
     {"engine", false},
-    {"engineelect", false},
     {"entrdoors", false},
     {"flasher4way", false},
     {"fmirrorsel", false},

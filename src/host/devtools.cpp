@@ -11,6 +11,7 @@
 #include "scssdk_input.h"
 #include "devtools.h"
 #include "semantical_inputs.h"
+#include "../common/ini.h"
 
 static char g_dir[MAX_PATH];
 static dev_hooks g_hooks;
@@ -79,7 +80,8 @@ static ULONGLONG g_in_until[IN_COUNT];  // 0 = held until changed, else back to 
 static int g_in_scan;
 static SRWLOCK g_in_lock = SRWLOCK_INIT;
 static volatile LONG g_in_active, g_in_events;
-static int g_in_register_result = -1000;  // SCS_RESULT of register_device (-1000 = scs_input_init never called)
+static const int IN_NOT_CALLED = -1000, IN_OFF = -1001;
+static int g_in_register_result = IN_NOT_CALLED;  // SCS_RESULT of register_device, or why there is none
 static bool g_in_logged;
 
 static int input_find(const char *name) {
@@ -124,8 +126,28 @@ SCSAPI_RESULT input_event(scs_input_event_t *const event, const scs_u32_t flags,
     return SCS_RESULT_not_found;
 }
 
+// config.ini `test_input = 1`. Off for players: the game changes how keys work when a device offers a control (an ignition
+// control stopped the engine key from turning the engine off). Finds the file itself, this can run before dev_init.
+static bool input_wanted() {
+    char local[MAX_PATH], path[MAX_PATH], line[512];
+    DWORD len = GetEnvironmentVariableA("LOCALAPPDATA", local, sizeof local);
+    if (!len || len >= sizeof local) return false;
+    snprintf(path, sizeof path, "%s\\opentruck\\config.ini", local);
+    FILE *in = fopen(path, "rt");
+    if (!in) return false;
+    bool wanted = false;
+    while (fgets(line, sizeof line, in))
+        if (const char *value = ini::match_key(line, "test_input")) wanted = atoi(value) != 0;
+    fclose(in);
+    return wanted;
+}
+
 int dev_input_init(unsigned version, const void *params) {
     if (version != SCS_INPUT_VERSION_1_00) return SCS_RESULT_unsupported;
+    if (!input_wanted()) {
+        g_in_register_result = IN_OFF;
+        return SCS_RESULT_ok;
+    }
     const scs_input_init_params_v100_t *init = (const scs_input_init_params_v100_t *)params;
     for (int i = 0; i < IN_COUNT; i++) {
         g_in_desc[i].name = SEMANTICAL_INPUTS[i].name;
@@ -161,7 +183,10 @@ static bool input_command(const char *args, char *msg, size_t size) {
     int count = sscanf(args, "%31s %63s", verb, name);
     if (count < 1) verb[0] = 0;
     if (g_in_register_result != SCS_RESULT_ok && strcmp(verb, "list")) {
-        snprintf(msg, size, "input device not registered (result %d; plugin loaded without scs_input_init?)", g_in_register_result);
+        if (g_in_register_result == IN_OFF)
+            snprintf(msg, size, "the test input device is off: put test_input = 1 in config.ini and restart the game");
+        else
+            snprintf(msg, size, "input device not registered (result %d; plugin loaded without scs_input_init?)", g_in_register_result);
         return false;
     }
     if (!strcmp(verb, "set") || !strcmp(verb, "pulse")) {
@@ -705,7 +730,8 @@ static DWORD WINAPI worker(void *) {
             g_in_logged = true;
             if (g_in_register_result == SCS_RESULT_ok)
                 DEV_LOG("[host] input: semantical device 'opentruck' registered (%d inputs, `input list`)", IN_COUNT);
-            else if (g_in_register_result == -1000)
+            else if (g_in_register_result == IN_OFF) DEV_LOG("[host] input: test device off (config.ini test_input)");
+            else if (g_in_register_result == IN_NOT_CALLED)
                 DEV_LOG("[host] input: scs_input_init was not called (game without input SDK?): no input device");
             else DEV_LOG("[host] input: device registration failed (%d)", g_in_register_result);
         }

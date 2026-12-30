@@ -13,6 +13,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'src', 'host', 'semantical_inputs.h')
 MAX_INPUTS = 400  # SCS_INPUT_MAX_INPUT_COUNT
+# Offering engineelect (ignition) makes the game stop using the engine key to turn the engine off, so nobody could refuel.
+SKIP = {'engineelect'}
 
 
 def newest_controls():
@@ -29,6 +31,8 @@ def main():
     text = open(path, encoding='utf-8', errors='replace').read()
     names, analog = set(), set()
     for op, name in re.findall(r'([-+*|&(,]?) *semantical\.([a-z0-9_]+)', text):
+        if name in SKIP:
+            continue
         names.add(name)
         if op in '+-*,' and op:
             analog.add(name)

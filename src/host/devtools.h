@@ -6,7 +6,7 @@
 //   host.json     heartbeat, rewritten every 0.5 s: presents, telemetry frames, pause, core, UI mode, input device
 //   shots\        screenshots (the game's own back buffer, overlay included, so they work over SSH and under Proton)
 // Input: a semantical SCS input device ("opentruck") that drives game mixes by name with no binding (steering, aforward,
-// abackward, activate, quickload, ...; list in semantical_inputs.h).
+// abackward, activate, quickload, ...; list in semantical_inputs.h). Only with `test_input = 1` in config.ini, never for players.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
