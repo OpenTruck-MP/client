@@ -397,7 +397,7 @@ static void ping_round(SOCKET sock) {
         if (g_stop) return;
     }
     auto send_one = [&](int i, int attempt) {
-        uint8_t packet[otp::HEADER_SIZE + sizeof(otp::info_req_body)];
+        uint8_t packet[otp::HEADER_SIZE + otp::INFO_REQ_SIZE] = {};
         otp::write_header(packet, otp::INFO_REQ, 0, 0);
         otp::info_req_body request = {round << 16 | (uint32_t)attempt << 8 | (uint32_t)i};  // token: round, attempt, index
         memcpy(packet + otp::HEADER_SIZE, &request, sizeof request);

@@ -1914,7 +1914,7 @@ void query_info(const char *host, uint16_t port, double now) {
         WSAIoctl(g_info_socket, _WSAIOW(IOC_VENDOR, 12), &off, sizeof off, NULL, 0, &returned, NULL, NULL);
     }
     g_info_token = (uint32_t)GetTickCount() | 1;
-    uint8_t packet[otp::HEADER_SIZE + sizeof(otp::info_req_body)];
+    uint8_t packet[otp::HEADER_SIZE + otp::INFO_REQ_SIZE] = {};
     otp::write_header(packet, otp::INFO_REQ, 0, 0);
     otp::info_req_body request = {g_info_token};
     memcpy(packet + otp::HEADER_SIZE, &request, sizeof request);
