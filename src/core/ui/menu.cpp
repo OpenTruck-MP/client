@@ -470,18 +470,46 @@ static float card_chip(ImDrawList *draw, ImVec2 pos, const char *text, ImU32 fil
     return width;
 }
 
+// The row of tags at the bottom of a card, from what the server says it does. draw null = only: is there one?
+static bool card_tags(ImDrawList *draw, ImVec2 pos, float max_w, const servers::server_info &info) {
+    struct tag {
+        const char *text;
+        bool on;
+        ImU32 color;
+    };
+    const tag tags[] = {
+        {servers::mode_name(info.mode), info.mode != otp::SM_NONE, ui_col::ACCENT_HI},
+        {"Password", (info.flags & otp::IF_PASSWORD) != 0, ui_col::BAD},
+        {"Allowlist", (info.flags & otp::IF_ALLOWLIST) != 0, ui_col::BAD},
+        {"AI traffic", (info.flags & otp::IF_TRAFFIC) != 0, ui_col::MUTED},
+        {"Plugins", (info.flags & otp::IF_PLUGINS) != 0, ui_col::MUTED},
+        {"Speed limit", (info.flags & otp::IF_SPEED_LIMIT) != 0, ui_col::MUTED},
+        {"Fatigue", (info.flags & otp::IF_FATIGUE) != 0, ui_col::MUTED},
+        {"Fines", (info.flags & otp::IF_FINES) != 0, ui_col::MUTED},
+        {"Fuel use", (info.flags & otp::IF_FUEL) != 0, ui_col::MUTED},
+    };
+    float x = pos.x;
+    for (const tag &t : tags) {
+        if (!t.on) continue;
+        if (!draw) return true;
+        if (x + text_size(ui_font().semibold, 12, t.text).x + scaled(14) > pos.x + max_w) break;
+        x += card_chip(draw, ImVec2(x, pos.y), t.text, alpha(t.color, 0.15f), t.color) + scaled(6);
+    }
+    return false;
+}
+
 static void server_card(const menu_snapshot &snap, const servers::entry &entry, int index, bool can_join, int *context_index) {
     const ui_fonts &fonts = ui_font();
     ImDrawList *draw = ImGui::GetWindowDrawList();
     ImVec2 pos = ImGui::GetCursorScreenPos();
-    float width = ImGui::GetContentRegionAvail().x, height = scaled(76);
+    float width = ImGui::GetContentRegionAvail().x, height = scaled(card_tags(nullptr, ImVec2(), 0, entry.info) ? 100 : 76);
     bool current = is_current(snap, entry);
     bool hovered = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(pos, pos + ImVec2(width, height));
     draw->AddRectFilled(pos, pos + ImVec2(width, height), hovered ? ui_col::CARD_HOVER : ui_col::CARD, scaled(10));
     if (current) draw->AddRect(pos, pos + ImVec2(width, height), ui_col::GOOD, scaled(10), scaled(1.5f));
 
     // status dot
-    bool our_game = entry.game == games::running().id;
+    bool our_game = entry.info.game == games::running().id;
     ImU32 dot = entry.state == servers::Q_ONLINE ? (entry.proto == otp::VERSION && our_game ? ui_col::GOOD : ui_col::WARN)
                 : entry.state == servers::Q_WAIT ? ui_col::DIM
                                                  : ui_col::BAD;
@@ -541,8 +569,7 @@ static void server_card(const menu_snapshot &snap, const servers::entry &entry, 
 
     // join / leave
     ImGui::SetCursorScreenPos(ImVec2(x_button, center_y - scaled(19)));
-    bool joinable = entry.state == servers::Q_ONLINE && entry.proto == otp::VERSION && our_game &&
-                    entry.players < entry.max_players;
+    bool joinable = servers::joinable(entry);
     if (current) {
         if (button("Leave", ImVec2(button_w, scaled(38)), BUTTON_DANGER)) ui_post_command("net disconnect");
     } else {
@@ -552,8 +579,9 @@ static void server_card(const menu_snapshot &snap, const servers::entry &entry, 
             if (entry.state == servers::Q_ONLINE && entry.proto != otp::VERSION)
                 ImGui::SetTooltip("This server runs protocol %u, your client speaks %u", entry.proto, otp::VERSION);
             else if (entry.state == servers::Q_ONLINE && !our_game)
-                ImGui::SetTooltip("This server is for %s", games::get((games::id_t)entry.game).name);
+                ImGui::SetTooltip("This server is for %s", games::get((games::id_t)entry.info.game).name);
             else if (entry.state == servers::Q_ONLINE && entry.players >= entry.max_players) ImGui::SetTooltip("Server is full");
+            else if (entry.state == servers::Q_ONLINE && (entry.info.flags & otp::IF_PASSWORD)) ImGui::SetTooltip("This version can't join servers with a password yet");
             else if (entry.state != servers::Q_ONLINE) ImGui::SetTooltip("The server isn't answering");
             else if (!can_join) ImGui::SetTooltip("Load your profile first (you're on the main menu)");
         }
@@ -563,6 +591,11 @@ static void server_card(const menu_snapshot &snap, const servers::entry &entry, 
     // left: name, tag and region chips, description
     float text_x = pos.x + scaled(46), max_w = x_players - text_x - scaled(16);
     const char *title = entry_title(entry);
+    if (entry.info.flags & otp::IF_PASSWORD) {
+        text_at(draw, fonts.regular, 15, ImVec2(text_x, pos.y + scaled(17)), ui_col::BAD, ui_icon::LOCK);
+        text_x += scaled(24);
+        max_w -= scaled(24);
+    }
     float title_w = max_w - (entry.tag != servers::TAG_NONE ? scaled(70) : 0);  // a long name never pushes the tag out
     text_fit(draw, fonts.semibold, 19, ImVec2(text_x, pos.y + scaled(14)), ui_col::TEXT, title, title_w);
     float shown_w = text_size(fonts.semibold, 19, title).x;
@@ -578,8 +611,14 @@ static void server_card(const menu_snapshot &snap, const servers::entry &entry, 
     }
     if (entry.region[0] && chip_x + scaled(60) < text_x + max_w)
         card_chip(draw, ImVec2(chip_x, pos.y + scaled(17)), entry.region, alpha(ui_col::ACCENT, 0.19f), ui_col::ACCENT_HI);
-    if (entry.desc[0]) {
-        text_fit(draw, fonts.regular, 15, ImVec2(text_x, pos.y + scaled(42)), ui_col::MUTED, entry.desc, max_w);
+    if (entry.info.flags & otp::IF_PASSWORD) {  // the rows below the name start at the left again
+        text_x -= scaled(24);
+        max_w += scaled(24);
+    }
+    card_tags(draw, ImVec2(text_x, pos.y + scaled(68)), max_w, entry.info);
+    const char *desc = entry.info.desc[0] ? entry.info.desc : entry.desc;
+    if (desc[0]) {
+        text_fit(draw, fonts.regular, 15, ImVec2(text_x, pos.y + scaled(42)), ui_col::MUTED, desc, max_w);
     } else {
         snprintf(text, sizeof text, "%s:%u", entry.host, entry.port);
         text_fit(draw, fonts.regular, 15, ImVec2(text_x, pos.y + scaled(42)), ui_col::DIM, text, max_w);
@@ -590,6 +629,30 @@ static void server_card(const menu_snapshot &snap, const servers::entry &entry, 
         join(snap, entry.host, entry.port);
     ImGui::SetCursorScreenPos(pos);
     ImGui::Dummy(ImVec2(width, height));
+}
+
+static servers::filter g_filter;
+constexpr int FILTER_FROM = 5;  // fewer servers than this don't need one
+
+static void filter_row() {
+    ImGui::Dummy(scaled_vec(0, 2));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ui_col::CARD);  // on the page itself, not on a card like in the settings
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ui_col::CARD_HOVER);
+    ImGui::SetNextItemWidth(scaled(260));
+    ImGui::InputTextWithHint("##find", "Search", g_filter.text, sizeof g_filter.text);
+    ImGui::SameLine(0, scaled(10));
+    ImGui::SetNextItemWidth(scaled(150));
+    if (ImGui::BeginCombo("##kind", g_filter.mode ? servers::mode_name(g_filter.mode) : "Any kind")) {
+        for (uint8_t mode = 0; mode <= otp::SM_ROLEPLAY; mode++)
+            if (ImGui::Selectable(mode ? servers::mode_name(mode) : "Any kind", g_filter.mode == mode)) g_filter.mode = mode;
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine(0, scaled(16));
+    ImGui::Checkbox("Has players", &g_filter.with_players);
+    ImGui::SameLine(0, scaled(16));
+    ImGui::Checkbox("I can join", &g_filter.can_join);
+    ImGui::PopStyleColor(2);
+    ImGui::Dummy(scaled_vec(0, 2));
 }
 
 static void page_servers(const menu_snapshot &snap) {
@@ -640,6 +703,9 @@ static void page_servers(const menu_snapshot &snap) {
                BUTTON_GHOST, &clicked);
     }
 
+    if (g_servers.count >= FILTER_FROM) filter_row();
+    else g_filter = {};
+
     // list
     float footer_h = scaled(26);
     ImGui::BeginChild("list", ImVec2(0, ImGui::GetContentRegionAvail().y - footer_h), ImGuiChildFlags_None);
@@ -660,9 +726,16 @@ static void page_servers(const menu_snapshot &snap) {
         float detail_x = heading_size.x < content_w ? pos.x + (content_w - heading_size.x) * 0.5f : pos.x;
         text_fit(draw, fonts.regular, 15, ImVec2(detail_x, y + scaled(102)), ui_col::MUTED, detail, content_w);
     }
+    int shown = 0;
     for (int i = 0; i < g_servers.count; i++) {
+        if (!servers::matches(g_filter, g_servers.entries[i])) continue;
+        shown++;
         server_card(snap, g_servers.entries[i], i, can_join, &context_index);
         ImGui::Dummy(scaled_vec(0, 2));
+    }
+    if (g_servers.count && !shown) {
+        label(fonts.regular, 16, ui_col::MUTED, "No server fits your filters.");
+        if (button("Show all", scaled_vec(110, 0), BUTTON_GHOST)) g_filter = {};
     }
     if (context_index >= 0) {
         menu_index = context_index;

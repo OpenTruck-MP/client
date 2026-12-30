@@ -81,6 +81,7 @@ constexpr const char *WIFI = "\xee\x9c\x81";
 constexpr const char *STAR_OUTLINE = "\xee\x9c\xb4";
 constexpr const char *CONSOLE = "\xee\x9d\x96";  // CommandPrompt
 constexpr const char *CANCEL = "\xee\x9c\x91";   // X
+constexpr const char *LOCK = "\xee\x9c\xae";
 }
 
 // Queue a command line (same syntax as cmd.txt, e.g. "net connect 1.2.3.4 42870 bob") from the render thread. It runs on

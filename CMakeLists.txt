@@ -120,6 +120,8 @@ add_dependencies(logs_selftest ot_rev)
 # Offline tests of what the server's rules and zone lists do (world/rules_state.h, ui/zones_state.h)
 add_executable(rules_selftest test/rules_selftest.cpp)
 add_executable(zones_selftest test/zones_selftest.cpp)
+# What the server browser reads from a server's answer (ui/server_info.h)
+add_executable(servers_selftest test/servers_selftest.cpp)
 
 # Offline test of the player count and job reports (net/stats.h), run by test/stats_test.py
 add_executable(stats_selftest test/stats_selftest.cpp src/core/net/stats.cpp src/common/otupd.cpp)

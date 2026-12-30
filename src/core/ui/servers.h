@@ -13,6 +13,7 @@
 #include "ui.h"
 #include "shared/otp.h"
 #include "shared/games.h"
+#include "server_info.h"
 
 namespace servers {
 
@@ -31,10 +32,12 @@ struct entry {
     uint8_t state;          // Q_*
     uint8_t players, max_players;
     uint16_t proto;         // == otp::VERSION to be joinable
-    uint8_t game;           // games::id_t the server runs (ATS when it doesn't say); == games::running() to be joinable
+    server_info info;       // what it says about itself. info.game == games::running() to be joinable
     int ping_ms;
     char live_name[otp::MAX_SERVER_NAME + 1];
 };
+bool joinable(const entry &server);                      // online, our game and version, not full, no password
+bool matches(const filter &wanted, const entry &server);
 constexpr int MAX = 48;
 struct snapshot {
     int count;

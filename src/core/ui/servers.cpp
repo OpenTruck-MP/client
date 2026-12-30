@@ -34,6 +34,19 @@ static otupd::cancel g_http_cancel;  // stop() aborts a list download in progres
 
 unsigned read(snapshot *out) { return g_published.read(out); }
 unsigned seq() { return g_published.seq(); }
+bool joinable(const entry &server) {
+    return server.state == Q_ONLINE && server.proto == otp::VERSION && server.info.game == games::running().id && server.players < server.max_players &&
+           !(server.info.flags & otp::IF_PASSWORD);  // docs/04 "Server password", not built in the client yet
+}
+bool matches(const filter &wanted, const entry &server) {
+    if (wanted.mode && server.info.mode != wanted.mode) return false;
+    if (wanted.with_players && !(server.state == Q_ONLINE && server.players)) return false;
+    if (wanted.can_join && !joinable(server)) return false;
+    if (!wanted.text[0]) return true;
+    for (const char *where : {server.name, server.live_name, server.desc, server.info.desc, server.region, server.host})
+        if (filter::holds(where, wanted.text)) return true;
+    return false;
+}
 void viewed() { InterlockedExchange64(&g_viewed_at, (LONG64)GetTickCount64()); }
 
 void refresh(bool reload_list) {
@@ -361,7 +374,7 @@ static void rebuild() {
             server.players = before.players;
             server.max_players = before.max_players;
             server.proto = before.proto;
-            server.game = before.game;
+            server.info = before.info;
             server.ping_ms = before.ping_ms;
             memcpy(server.live_name, before.live_name, sizeof server.live_name);
         }
@@ -445,8 +458,8 @@ static void ping_round(SOCKET sock) {
             server.players = info.players;
             server.max_players = info.max_players;
             server.proto = info.proto;
-            int game_at = otp::HEADER_SIZE + (int)sizeof info + info.name_len;  // after the full name; older servers stop there
-            server.game = len > game_at ? packet[game_at] : (uint8_t)games::ATS;
+            int rest = otp::HEADER_SIZE + (int)sizeof info + info.name_len;  // after the full name; older servers stop there
+            server.info = read_info(packet + rest, len > rest ? len - rest : 0);
             server.ping_ms = (int)(GetTickCount64() - sent_at[i][attempt]);
             done[i] = changed = true;
         }
