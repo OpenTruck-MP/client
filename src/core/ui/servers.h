@@ -36,7 +36,8 @@ struct entry {
     int ping_ms;
     char live_name[otp::MAX_SERVER_NAME + 1];
 };
-bool joinable(const entry &server);                      // online, our game and version, not full, no password
+bool joinable(const entry &server);                      // online, our game and version, not full
+bool needs_password(const entry &server);                // it has one and we don't know it
 bool matches(const filter &wanted, const entry &server);
 constexpr int MAX = 48;
 struct snapshot {

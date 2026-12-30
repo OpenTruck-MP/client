@@ -181,6 +181,11 @@ void autoconnect_tick(double now) {
         g_auto_paused = true;
         return;
     }
+    if (refused == otp::RF_PASSWORD) {
+        g_host->log("[core] auto: %s:%u wants a password; auto-connect paused until you join it from F2", g_config.host, g_config.port);
+        g_auto_paused = true;
+        return;
+    }
     if (refused && refused != otp::RF_FULL) {  // wrong protocol version or bad name: retrying won't help
         g_host->log("[core] auto: the server refused us (%u); auto-connect paused until `config reload` or `net connect`", refused);
         g_auto_paused = true;

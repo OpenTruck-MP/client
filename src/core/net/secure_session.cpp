@@ -10,7 +10,9 @@
 
 #include "monocypher.h"
 #include "secure_session.h"
+#include "server_password.h"
 #include "shared/hex.h"
+#include "shared/password.h"
 #include "shared/secure.h"
 
 namespace secure_session {
@@ -33,6 +35,10 @@ static secure::session g_session;
 static secure::joiner g_joiner;
 static uint32_t g_split_id;
 static trouble g_problem;
+// Between SECURE_HELLO and our SECURE_AUTH, while the key for the password is made
+static server_password::slow_key g_password_key;
+static uint8_t g_pending_master[secure::HASH], g_pending_both[secure::HASH];
+static bool g_password_trouble;
 
 static known_server *find(const std::string &address) {
     for (auto &server : g_known)
@@ -85,6 +91,9 @@ bool known() { return find(g_address) != nullptr; }
 void restart() {
     crypto_wipe(g_secret, sizeof g_secret);
     crypto_wipe(&g_session, sizeof g_session);
+    crypto_wipe(g_pending_master, sizeof g_pending_master);
+    g_password_key.cancel();
+    g_password_trouble = false;
     g_session = secure::session();
     g_joiner = secure::joiner();
     memset(g_cookie, 0, sizeof g_cookie);
@@ -94,11 +103,7 @@ void restart() {
 void begin(const char *host, uint16_t port) {
     restart();
     g_problem = NONE;
-    char address[128];
-    snprintf(address, sizeof address, "%s:%u", host, port);
-    for (char *c = address; *c; c++)
-        if (*c >= 'A' && *c <= 'Z') *c += 'a' - 'A';
-    g_address = address;
+    g_address = server_password::address_of(host, port);
 }
 
 int join_tail(uint8_t *out) {
@@ -124,11 +129,21 @@ void joined_with(const uint8_t *body, int body_len) {
 void on_retry(const uint8_t *body, int body_len) {
     if (body_len >= otp::COOKIE_SIZE) memcpy(g_cookie, body, otp::COOKIE_SIZE);
 }
+// Everything for SECURE_AUTH is there. proof: of the password, zeros = none
+static void finish(const uint8_t master[secure::HASH], const uint8_t both[secure::HASH], const uint8_t proof[otp::AUTH_PASSWORD_SIZE],
+                   const uint8_t secret_key[64], const uint8_t public_key[32], const uint8_t **auth_out, int *auth_len) {
+    secure::make_auth(master, both, secret_key, public_key, proof, g_auth);
+    secure::start(master, both, g_auth, sizeof g_auth, false, &g_session);
+    crypto_wipe(g_secret, sizeof g_secret);
+    g_have_master = g_have_server_key = true;
+    *auth_out = auth(auth_len);
+}
 bool on_hello(const uint8_t *body, int body_len, const uint8_t secret_key[64], const uint8_t public_key[32], const uint8_t **auth_out, int *auth_len) {
     if (g_have_master) {  // our answer got lost. Always the same one: its key may only be used once
         *auth_out = auth(auth_len);
         return !g_sealed;
     }
+    if (g_password_key.running() || g_password_trouble) return false;
     otp::secure_hello_body hello;
     if (!g_have_keys || !g_join_len || body_len < (int)sizeof hello) return false;
     memcpy(&hello, body, sizeof hello);
@@ -144,17 +159,39 @@ bool on_hello(const uint8_t *body, int body_len, const uint8_t secret_key[64], c
             return false;
         }
     bool ok = secure::shared_secret(g_secret, g_public, hello.session_key, false, both, master);
-    if (ok) {
-        secure::make_auth(master, both, secret_key, public_key, no_password, g_auth);
-        secure::start(master, both, g_auth, sizeof g_auth, false, &g_session);
-        memcpy(g_server_key, hello.server_key, 32);
-        crypto_wipe(g_secret, sizeof g_secret);
-        g_have_master = g_have_server_key = true;
-        *auth_out = auth(auth_len);
+    std::string text;
+    if (ok) memcpy(g_server_key, hello.server_key, 32);
+    if (ok && hello.password_kb && server_password::get(g_address, &text)) {
+        // This server can try out passwords on our proof, so nothing faster than MIN_KB. And nothing the game has no memory for
+        ok = hello.password_kb >= password::MIN_KB && hello.password_kb <= password::MAX_KB && hello.password_passes &&
+             hello.password_passes <= password::MAX_PASSES && g_password_key.start(text, hello.password_salt, hello.password_kb, hello.password_passes);
+        crypto_wipe(&text[0], text.size());
+        g_password_trouble = !ok;
+        memcpy(g_pending_master, master, sizeof g_pending_master);
+        memcpy(g_pending_both, both, sizeof g_pending_both);
+        ok = false;
+    } else if (ok) {  // no password, or we have none. Who is already in there gets back without it, others are told
+        finish(master, both, no_password, secret_key, public_key, auth_out, auth_len);
     }
     crypto_wipe(master, sizeof master);
     return ok;
 }
+bool password_ready(const uint8_t secret_key[64], const uint8_t public_key[32], const uint8_t **auth_out, int *auth_len) {
+    uint8_t key[password::KEY_SIZE], proof[otp::AUTH_PASSWORD_SIZE];
+    bool ok;
+    if (!g_password_key.poll(key, &ok)) return false;
+    g_password_trouble = !ok;
+    if (ok) {
+        password::make_proof(key, g_pending_both, public_key, proof);
+        finish(g_pending_master, g_pending_both, proof, secret_key, public_key, auth_out, auth_len);
+    }
+    crypto_wipe(key, sizeof key);
+    crypto_wipe(proof, sizeof proof);
+    crypto_wipe(g_pending_master, sizeof g_pending_master);
+    return ok;
+}
+bool password_trouble() { return g_password_trouble; }
+void password_worked() { server_password::worked(g_address); }
 const uint8_t *auth(int *len) {
     *len = (int)sizeof g_auth;
     return g_have_master ? g_auth : nullptr;

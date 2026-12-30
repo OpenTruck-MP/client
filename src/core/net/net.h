@@ -33,6 +33,14 @@ bool connect(const char *host, uint16_t port, const char *name, uint32_t nonce, 
 constexpr uint8_t REFUSED_UNTRUSTED = 0xfe;  // refused(), next to otp::RF_*
 bool untrusted();
 bool trust_server();               // the player says it's fine: the next connect() takes it. false = nothing to say yes to
+// The server wants a password: none given, a wrong one, or closed after too many (net/server_password.h). true until the next connect().
+struct password_question {
+    char host[64];
+    uint16_t port;
+    char text[96];                 // what the server says about it
+    uint32_t seq;                  // +1 per refusal
+};
+bool wants_password(password_question *out);
 bool secure_with(char id[33]);     // false: not joined, or with the old login. id = the server key's fingerprint
 void disconnect(bool send_leave);  // closes the socket; send_leave=false on a core reload (the server keeps our id via the nonce)
 bool active();                     // socket open (joined or still joining)

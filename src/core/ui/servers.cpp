@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "servers.h"
+#include "../net/server_password.h"
 #include "../../common/otupd.h"
 
 namespace servers {
@@ -35,13 +36,15 @@ static otupd::cancel g_http_cancel;  // stop() aborts a list download in progres
 unsigned read(snapshot *out) { return g_published.read(out); }
 unsigned seq() { return g_published.seq(); }
 bool joinable(const entry &server) {
-    return server.state == Q_ONLINE && server.proto == otp::VERSION && server.info.game == games::running().id && server.players < server.max_players &&
-           !(server.info.flags & otp::IF_PASSWORD);  // docs/04 "Server password", not built in the client yet
+    return server.state == Q_ONLINE && server.proto == otp::VERSION && server.info.game == games::running().id && server.players < server.max_players;
+}
+bool needs_password(const entry &server) {
+    return (server.info.flags & otp::IF_PASSWORD) && !server_password::get(server_password::address_of(server.host, server.port), nullptr);
 }
 bool matches(const filter &wanted, const entry &server) {
     if (wanted.mode && server.info.mode != wanted.mode) return false;
     if (wanted.with_players && !(server.state == Q_ONLINE && server.players)) return false;
-    if (wanted.can_join && !joinable(server)) return false;
+    if (wanted.can_join && (!joinable(server) || needs_password(server))) return false;
     if (!wanted.text[0]) return true;
     for (const char *where : {server.name, server.live_name, server.desc, server.info.desc, server.region, server.host})
         if (filter::holds(where, wanted.text)) return true;

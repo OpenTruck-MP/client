@@ -19,9 +19,11 @@
 #include "../net/update.h"
 #include "../net/logsend.h"
 #include "../net/identity.h"
+#include "../net/server_password.h"
 #include "../net/recovery_key.h"
 #include "shared/otp.h"
 #include "shared/games.h"
+#include "shared/password.h"
 
 static const ot_host *g_host;
 
@@ -40,6 +42,8 @@ struct menu_snapshot {
     uint16_t port;
     char name[otp::MAX_NAME + 1];
     bool untrusted;               // stopped: not the server we know
+    bool wants_password;          // stopped: `question` is what it said
+    net::password_question question;
     uint8_t recovery_state;       // otp::RS_*, what the server says about our recovery code
     uint64_t tick;                // GetTickCount64 at publish: stale = no game frames (main menu)
 };
@@ -77,6 +81,7 @@ void menu_frame(const ot_state *s) {
         snprintf(snap.name, sizeof snap.name, "%s", session.name);
     }
     snap.untrusted = net::untrusted();
+    snap.wants_password = net::wants_password(&snap.question);
     snap.recovery_state = net::recovery_state();
     snap.tick = GetTickCount64();
     g_menu_snapshot.publish(snap);
@@ -259,12 +264,13 @@ static const char *entry_title(const servers::entry &entry) {
 }
 
 // Name of the server we're on: the list's name if it's listed, else the address
-static const char *current_server_name(const menu_snapshot &snap) {
+static const char *server_name(const char *host, uint16_t port) {
     if (servers::seq() != g_servers_seq) g_servers_seq = servers::read(&g_servers);
     for (int i = 0; i < g_servers.count; i++)
-        if (is_current(snap, g_servers.entries[i])) return entry_title(g_servers.entries[i]);
-    return snap.host;
+        if (g_servers.entries[i].port == port && !_stricmp(g_servers.entries[i].host, host)) return entry_title(g_servers.entries[i]);
+    return host;
 }
+static const char *current_server_name(const menu_snapshot &snap) { return server_name(snap.host, snap.port); }
 
 // ---- toasts (join/leave/connect), drawn on the foreground with the panel open or not ----
 struct toast {
@@ -426,6 +432,60 @@ static void add_server_popup() {
     if (button("Cancel", scaled_vec(120, 0), BUTTON_GHOST) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
 }
 
+// Which server the password box is for. It opens before joining one with a lock, and again when the server says no.
+static struct {
+    char host[64], name[64], said[96];
+    uint16_t port;
+    bool open;
+} g_ask;
+static void ask_password(const char *host, uint16_t port, const char *name, const char *said) {
+    snprintf(g_ask.host, sizeof g_ask.host, "%s", host);
+    snprintf(g_ask.name, sizeof g_ask.name, "%s", name);
+    snprintf(g_ask.said, sizeof g_ask.said, "%s", said);
+    g_ask.port = port;
+    g_ask.open = true;
+}
+static void password_popup(const menu_snapshot &snap, bool can_join) {
+    static char text[password::MAX_LENGTH + 1];
+    static bool keep = true, show;
+    if (ImGui::IsWindowAppearing()) {
+        SecureZeroMemory(text, sizeof text);
+        show = false;
+        ImGui::SetKeyboardFocusHere();
+    }
+    const ui_fonts &fonts = ui_font();
+    ImGui::PushFont(fonts.bold, 22);
+    ImGui::TextUnformatted("Password");
+    ImGui::PopFont();
+    label(fonts.regular, 15, ui_col::MUTED, "%s", g_ask.name);
+    if (g_ask.said[0]) label(fonts.regular, 15, ui_col::BAD, "%s", g_ask.said);
+    ImGui::Spacing();
+    ImGui::SetNextItemWidth(scaled(340));
+    ImGui::InputTextWithHint("##password", "Password of this server", text, sizeof text, show ? 0 : ImGuiInputTextFlags_Password);
+    ImGui::Checkbox("Show it", &show);
+    ImGui::SameLine(0, scaled(20));
+    ImGui::Checkbox("Remember it on this PC", &keep);
+    bool good = password::text_ok(text);
+    if (text[0] && !good) label(fonts.regular, 15, ui_col::BAD, "Only English letters, digits, spaces and signs.");
+    ImGui::Spacing();
+    bool close = false;
+    if (button("Join", scaled_vec(120, 0), BUTTON_ACCENT, good && can_join) || (good && can_join && ImGui::IsKeyPressed(ImGuiKey_Enter))) {
+        server_password::set(server_password::address_of(g_ask.host, g_ask.port), text, keep);  // not in the command, those are logged
+        join(snap, g_ask.host, g_ask.port);
+        close = true;
+    }
+    ImGui::SameLine();
+    if (button("Cancel", scaled_vec(120, 0), BUTTON_GHOST) || ImGui::IsKeyPressed(ImGuiKey_Escape)) close = true;
+    if (close) {
+        SecureZeroMemory(text, sizeof text);
+        ImGui::CloseCurrentPopup();
+    }
+}
+static void join_or_ask(const menu_snapshot &snap, const servers::entry &entry) {
+    if (servers::needs_password(entry)) ask_password(entry.host, entry.port, entry_title(entry), "");
+    else join(snap, entry.host, entry.port);
+}
+
 // ---- pages ----
 static void page_header(const char *title, const char *subtitle) {
     const ui_fonts &fonts = ui_font();
@@ -574,14 +634,13 @@ static void server_card(const menu_snapshot &snap, const servers::entry &entry, 
         if (button("Leave", ImVec2(button_w, scaled(38)), BUTTON_DANGER)) ui_post_command("net disconnect");
     } else {
         snprintf(text, sizeof text, "%s  Join", ui_icon::PLAY);
-        if (button(text, ImVec2(button_w, scaled(38)), BUTTON_ACCENT, joinable && can_join)) join(snap, entry.host, entry.port);
+        if (button(text, ImVec2(button_w, scaled(38)), BUTTON_ACCENT, joinable && can_join)) join_or_ask(snap, entry);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             if (entry.state == servers::Q_ONLINE && entry.proto != otp::VERSION)
                 ImGui::SetTooltip("This server runs protocol %u, your client speaks %u", entry.proto, otp::VERSION);
             else if (entry.state == servers::Q_ONLINE && !our_game)
                 ImGui::SetTooltip("This server is for %s", games::get((games::id_t)entry.info.game).name);
             else if (entry.state == servers::Q_ONLINE && entry.players >= entry.max_players) ImGui::SetTooltip("Server is full");
-            else if (entry.state == servers::Q_ONLINE && (entry.info.flags & otp::IF_PASSWORD)) ImGui::SetTooltip("This version can't join servers with a password yet");
             else if (entry.state != servers::Q_ONLINE) ImGui::SetTooltip("The server isn't answering");
             else if (!can_join) ImGui::SetTooltip("Load your profile first (you're on the main menu)");
         }
@@ -626,7 +685,7 @@ static void server_card(const menu_snapshot &snap, const servers::entry &entry, 
 
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) *context_index = index;
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !current && joinable && can_join)
-        join(snap, entry.host, entry.port);
+        join_or_ask(snap, entry);
     ImGui::SetCursorScreenPos(pos);
     ImGui::Dummy(ImVec2(width, height));
 }
@@ -680,6 +739,18 @@ static void page_servers(const menu_snapshot &snap) {
         add_server_popup();
         ImGui::EndPopup();
     }
+    static uint32_t seen_question;
+    if (snap.wants_password && snap.question.seq != seen_question) {
+        seen_question = snap.question.seq;
+        ask_password(snap.question.host, snap.question.port, server_name(snap.question.host, snap.question.port), snap.question.text);
+    }
+    if (g_ask.open) ImGui::OpenPopup("password");
+    g_ask.open = false;
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal("password", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize)) {
+        password_popup(snap, can_join);
+        ImGui::EndPopup();
+    }
     ImGui::PopStyleVar();
 
     // connection banner
@@ -698,6 +769,10 @@ static void page_servers(const menu_snapshot &snap) {
         banner(ui_col::BAD, ui_icon::INFO, "This may not be the server you know", "Its key changed or is missing. Ask the host if that's right before you trust it.", 110,
                "Trust it", BUTTON_DANGER, &clicked);
         if (clicked) ui_post_command("net trust");
+    } else if (snap.wants_password) {
+        banner(ui_col::WARN, ui_icon::LOCK, server_name(snap.question.host, snap.question.port), snap.question.text, 150, "Enter password",
+               BUTTON_ACCENT, &clicked);
+        if (clicked) ask_password(snap.question.host, snap.question.port, server_name(snap.question.host, snap.question.port), "");
     } else if (!can_join) {
         banner(ui_col::ACCENT, ui_icon::INFO, "Load your profile to join a server", "You can browse the list from here.", 0, nullptr,
                BUTTON_GHOST, &clicked);
@@ -751,6 +826,8 @@ static void page_servers(const menu_snapshot &snap) {
                 if (entry.favorite) servers::remove_favorite(entry.host, entry.port);
                 else servers::add_favorite(entry.host, entry.port);
             }
+            std::string address_key = server_password::address_of(entry.host, entry.port);
+            if (server_password::get(address_key, nullptr) && ImGui::MenuItem("Forget the password")) server_password::forget(address_key);
             if (ImGui::MenuItem("Copy address")) {
                 char address[96];
                 snprintf(address, sizeof address, "%s:%u", entry.host, entry.port);

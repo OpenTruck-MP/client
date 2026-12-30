@@ -36,7 +36,7 @@ def stop(p):
 
 def join(port, who, seconds=2.0, *more):
     out = subprocess.run([client, "127.0.0.1", str(port), os.path.join(folder, who + ".key"), os.path.join(folder, who + ".known"), str(seconds), *more],
-                         capture_output=True, text=True, timeout=60).stdout
+                         capture_output=True, text=True, timeout=60, env={**os.environ, "SERVER_PASSWORDS": os.path.join(folder, who + ".passwords")}).stdout
     found = re.search(r"RESULT id=(\d+) joins=(\d+) server=(\S+) stopped=(\d)", out)
     if not found:
         return 0, 0, "-", False, out
@@ -191,8 +191,92 @@ def test_restart():
     check(out[0][0] and out[0][1] == 2, "the server restarts: the client logs in again by itself", out[0][4])
 
 
+def said(got):
+    return re.search(r"PASSWORD \d+ (.*)", got[4])[1].strip()
+
+
+def test_password():
+    word = "open Sesame #7"
+    a = start(43228, "p", server, "--password", word)
+    got = join(43228, "gus", 3)
+    check(not got[0] and said(got) == "This server has a password.", "a password: without one the client is told", got[4])
+    for i in range(5):
+        got = join(43228, "gus", 1)
+    check(said(got) == "This server has a password.", "as often as it asks", got[4])
+    got = join(43228, "gus", 4, "password", "open sesame #7")
+    check(not got[0] and said(got) == "Wrong password.", "a wrong one", got[4])
+    check(" " not in text("gus.passwords").strip() or "127.0.0.1:43228" not in text("gus.passwords"), "which isn't remembered")
+    got = join(43228, "gus", 4, "password", word)
+    check(got[0] and got[1] == 1 and got[2] != "-" and not said(got), "the right one gets in, with the secure login", got[4])
+    kept = text("gus.passwords")
+    check("127.0.0.1:43228 " in kept and word not in kept and word.encode().hex() not in kept, "and is remembered, not readable")
+    check(join(43228, "gus", 4)[0], "so the next time it isn't asked for")
+    stop(a)
+    a = start(43228, "p", server, "--password", "another one")
+    got = join(43228, "gus", 4)
+    check(not got[0] and said(got) == "Wrong password.", "the host changed it: told, and asked again", got[4])
+    got = join(43228, "gus", 4, "password", "another one")
+    check(got[0] and join(43228, "gus", 4)[0], "the new one takes its place", got[4])
+    out = []
+    t = threading.Thread(target=lambda: out.append(join(43228, "gus", 12)))
+    t.start()
+    time.sleep(3)
+    stop(a)
+    time.sleep(1)
+    a = start(43228, "p", server, "--password", "another one")
+    t.join()
+    check(out[0][0] and out[0][1] == 2, "the server restarts: it gets back in by itself", out[0][4])
+    stop(a)
+    a = start(43228, "p")
+    check(join(43228, "gus")[0], "no password anymore: joins as always")
+    stop(a)
+    a = start(43228, "p", server, "--password", "another one")
+    for i in range(5):
+        got = join(43228, "hal", 1.5, "password", "guess %d" % i)
+    check("Too many wrong passwords" in said(got), "five wrong ones: it says how long to wait", got[4])
+    got = join(43228, "gus", 3)
+    check(not got[0] and "Too many wrong passwords" in said(got), "also with the right one", got[4])
+    stop(a)
+
+
+def test_password_old_login():
+    sent = []
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("127.0.0.1", 43229))
+    s.settimeout(0.05)
+    out = []
+    t = threading.Thread(target=lambda: out.append(join(43229, "ida", 4, "password", "secret")))
+    t.start()
+    while t.is_alive():
+        try:
+            packet, who = s.recvfrom(2048)
+        except OSError:
+            continue
+        sent.append(packet[3])
+        if packet[3] == JOIN:
+            s.sendto(HEAD.pack(0x544F, 1, WELCOME, 1, 5, 0) + struct.pack("<HHB", 20, 5000, 32), who)
+            s.sendto(HEAD.pack(0x544F, 1, 0x40, 2, 0, 0) + os.urandom(48), who)
+    s.close()
+    check(sent and 0x41 not in sent and "old login" in out[0][4], "a server that wants the password with the old login gets no proof", out[0][4])
+
+
+def test_password_cheap():
+    # a server may not ask for a key that's quick to guess: change the KB in its SECURE_HELLO, and the client throws it away or says no
+    start(43230, "q", server, "--password", "abc")
+
+    def cheap(packet, up):
+        if not up and packet[3] == 0x44:
+            at = packet.find(struct.pack("<I", 65536))
+            return [packet[:at] + struct.pack("<I", 8) + packet[at + 4:]] if at > 0 else [packet]
+        return [packet]
+    Between(43231, 43230, cheap)
+    got = join(43231, "jan", 4, "password", "abc")
+    check(not got[0] and "joined from" not in text("q/server.log"), "somebody makes the key cheaper on the way: no login", got[4])
+
+
 try:
-    tests = [threading.Thread(target=t) for t in (test_known, test_old_server, test_between, test_lost, test_restart)]
+    tests = [threading.Thread(target=t) for t in (test_known, test_old_server, test_between, test_lost, test_restart, test_password, test_password_old_login,
+                                              test_password_cheap)]
     [t.start() for t in tests]
     [t.join() for t in tests]
 finally:

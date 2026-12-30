@@ -17,6 +17,7 @@
 #include "net.h"
 #include "recovery_key.h"
 #include "secure_session.h"
+#include "server_password.h"
 #include "shared/hex.h"
 
 namespace identity {
@@ -74,6 +75,8 @@ void init(const ot_host *host) {
     net::load_identity(path);
     snprintf(path, sizeof path, "%sknown_servers.txt", g_host->data_dir);
     secure_session::load_known(path);
+    snprintf(path, sizeof path, "%sserver_passwords.txt", g_host->data_dir);
+    server_password::load(path);
     protect_kept_keys();
     recovery_key::init(host);
     switch (net::last_identity_note()) {

@@ -1,5 +1,5 @@
 // The core's network module joining one server, for test/secure_client_test.py:
-//   secure_client <host> <port> <key file> <known servers file> <seconds> [trust]
+//   secure_client <host> <port> <key file> <known servers file> <seconds> [trust | password <text>] (SERVER_PASSWORDS = where to keep it)
 // Prints what came out of it. trust: when it stops because the server isn't the known one, say it's fine and join again.
 #include <windows.h>
 #include <stdarg.h>
@@ -9,6 +9,7 @@
 
 #include "../src/core/net/net.h"
 #include "../src/core/net/secure_session.h"
+#include "../src/core/net/server_password.h"
 
 static void log_line(const char *fmt, ...) {
     va_list args;
@@ -26,6 +27,9 @@ int main(int argc, char **argv) {
     if (!net::load_identity(argv[3])) return 2;
     secure_session::load_known(argv[4]);
     uint16_t port = (uint16_t)atoi(argv[2]);
+    if (const char *path = getenv("SERVER_PASSWORDS")) server_password::load(path);
+    if (argc > 7 && !strcmp(argv[6], "password")) server_password::set(server_password::address_of(argv[1], port), argv[7], true);
+    net::password_question ask = {};
     if (!net::connect(argv[1], port, "secure", 0, now_s())) return 2;
     int joins = 0;
     uint16_t id = 0;
@@ -33,6 +37,7 @@ int main(int argc, char **argv) {
     double next_state = 0;
     for (double end = now_s() + atof(argv[5]); now_s() < end; Sleep(5)) {
         net::poll(now_s());
+        net::wants_password(&ask);
         if (net::my_id() && !id) joins++;
         id = net::my_id();
         if (id) net::secure_with(server);
@@ -49,6 +54,7 @@ int main(int argc, char **argv) {
         }
     }
     printf("RESULT id=%u joins=%d server=%s stopped=%d\n", id, joins, server[0] ? server : "-", stopped);
+    printf("PASSWORD %u %s\n", ask.seq, ask.text);
     net::disconnect(true);
     return 0;
 }

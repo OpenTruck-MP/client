@@ -48,6 +48,13 @@ const char *remote_name(uint16_t id) {
 }
 bool removed(removal *) { return false; }
 bool untrusted() { return !g_connected && getenv("OT_PREVIEW_UNTRUSTED"); }
+bool wants_password(password_question *out) {
+    const char *said = getenv("OT_PREVIEW_PASSWORD");
+    if (g_connected || !said) return false;
+    *out = {"192.0.2.10", 42870, "", 1};
+    snprintf(out->text, sizeof out->text, "%s", said);
+    return true;
+}
 bool load_identity(const char *) { return true; }
 identity_note last_identity_note() { return IN_NONE; }
 bool sign_text(const char *, uint8_t *, uint8_t *) { return true; }

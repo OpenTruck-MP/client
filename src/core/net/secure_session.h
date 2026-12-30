@@ -24,6 +24,10 @@ void joined_with(const uint8_t *body, int body_len);
 void on_retry(const uint8_t *body, int body_len);
 // SECURE_HELLO: true = *auth is the SECURE_AUTH body to send.
 bool on_hello(const uint8_t *body, int body_len, const uint8_t secret_key[64], const uint8_t public_key[32], const uint8_t **auth, int *auth_len);
+// The server has a password and we know one: its key takes a moment, then this is true once, like on_hello.
+bool password_ready(const uint8_t secret_key[64], const uint8_t public_key[32], const uint8_t **auth, int *auth_len);
+bool password_trouble();            // it asks for a kind of key we don't make, or this PC has no memory for it
+void password_worked();             // we're in: remember it, if the player wants that
 const uint8_t *auth(int *len);      // to send it again, null = we aren't that far
 void on_old_welcome();              // a WELCOME without a seal although known(): ignored, but maybe the player should know
 

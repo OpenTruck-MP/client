@@ -56,7 +56,7 @@ struct filter {
     char text[48];      // in the name, description or region
     uint8_t mode;       // otp::server_mode, 0 = any
     bool with_players;
-    bool can_join;      // online, our game and version, not full, no password
+    bool can_join;      // online, our game and version, not full, and we have its password
 
     bool on() const { return text[0] || mode || with_players || can_join; }
     static bool holds(const char *where, const char *what) {  // any case (a-z)

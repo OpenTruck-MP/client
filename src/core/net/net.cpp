@@ -39,6 +39,7 @@ static uint32_t g_server_features;  // otp::FT_* from WELCOME, 0 = an older serv
 static int g_auth_tries;          // SECURE_AUTHs without an answer
 static int g_join_tries;          // JOINs since the last WELCOME (backoff)
 static uint8_t g_refuse_reason;   // last REFUSE reason (0 = none) since connect()
+static password_question g_password_question;  // the last RF_PASSWORD
 static char g_last_error[96];     // last connection problem, for status_text()
 static removal g_removal;         // last kick/ban (kept until the next one; seq counts them)
 static void info_poll(double now);
@@ -807,7 +808,7 @@ static void send_join(double now) {
     if (g_have_key) {
         int tail = secure_session::join_tail(body + len + 1);
         if (tail) {
-            body[len] = otp::JF_SECURE;
+            body[len] = otp::JF_SECURE | otp::JF_PASSWORD;
             len += 1 + tail;
             secure_session::joined_with(body, len);
         }
@@ -1111,6 +1112,33 @@ static void stop_untrusted() {
     disconnect(false);
     g_refuse_reason = REFUSED_UNTRUSTED;
 }
+// A server we can't join, and no answer from the player changes that.
+static void stop_with(const char *why) {
+    snprintf(g_last_error, sizeof g_last_error, "%s", why);
+    g_log("[net] %s; not joining", why);
+    disconnect(false);
+    g_refuse_reason = 0xff;
+}
+static void on_password_refused(const uint8_t *body, int body_len) {
+    password_question &ask = g_password_question;
+    int text_len = body_len >= 2 && body_len >= 2 + body[1] ? body[1] : 0, len = 0;
+    for (int i = 0; i < text_len && len < (int)sizeof ask.text - 1; i++)
+        if (body[2 + i] >= ' ' && body[2 + i] <= '~') ask.text[len++] = (char)body[2 + i];
+    ask.text[len] = 0;
+    if (!len) snprintf(ask.text, sizeof ask.text, "This server has a password.");
+    snprintf(ask.host, sizeof ask.host, "%s", g_session.host);
+    ask.port = g_session.port;
+    ask.seq++;
+    snprintf(g_last_error, sizeof g_last_error, "%s", ask.text);
+    g_log("[net] server refused us: %s Enter it under Servers in F2", ask.text);
+    disconnect(false);
+    g_refuse_reason = otp::RF_PASSWORD;
+}
+bool wants_password(password_question *out) {
+    if (g_refuse_reason != otp::RF_PASSWORD) return false;
+    *out = g_password_question;
+    return true;
+}
 bool trust_server() {
     if (secure_session::problem() == secure_session::NONE) return false;
     secure_session::trust();
@@ -1144,6 +1172,7 @@ static int take_packet(uint8_t *packet, int len, double now) {
         const uint8_t *auth;
         if (g_have_key && secure_session::on_hello(body, body_len, g_secret_key, g_public_key, &auth, &auth_len)) send_auth(auth, auth_len);
         else if (secure_session::problem() == secure_session::OTHER_KEY) stop_untrusted();
+        else if (secure_session::password_trouble()) stop_with("can't make the key for this server's password");
         return 0;
     }
     case otp::WELCOME:
@@ -1356,6 +1385,7 @@ void poll(double now) {
                 g_next_acc_send = 0;  // announce accessories right away
             }
             g_my_id = header.player;
+            secure_session::password_worked();
             if (body_len >= (int)sizeof(otp::welcome_body)) {
                 otp::welcome_body welcome;
                 memcpy(&welcome, body, sizeof welcome);
@@ -1365,7 +1395,12 @@ void poll(double now) {
             }
             break;
         case otp::AUTH_CHALLENGE: {
-            if (!g_have_key || !g_my_id || body_len != otp::AUTH_CHALLENGE_SIZE) break;
+            if (!g_have_key || !g_my_id) break;
+            if (body_len == otp::AUTH_CHALLENGE_SIZE + otp::AUTH_SALT_SIZE) {  // everybody on the way could guess the password from that proof
+                stop_with("this server asks for its password with the old login, which isn't safe");
+                return;
+            }
+            if (body_len != otp::AUTH_CHALLENGE_SIZE) break;
             uint8_t signed_msg[otp::AUTH_MESSAGE_SIZE];
             otp::auth_message(body, signed_msg);
             otp::auth_proof_body proof;
@@ -1401,6 +1436,10 @@ void poll(double now) {
                                                  "kicked (rejoin later)", "server is for the other game"};
             constexpr int reason_count = (int)(sizeof reason_names / sizeof reason_names[0]);
             uint8_t reason = body_len > 0 ? body[0] : 0;
+            if (reason == otp::RF_PASSWORD) {
+                on_password_refused(body, body_len);
+                return;
+            }
             g_log("[net] server refused us: %s; disconnecting", reason < reason_count ? reason_names[reason] : "?");
             snprintf(g_last_error, sizeof g_last_error, "refused: %s", reason < reason_count ? reason_names[reason] : "?");
             if (reason == otp::RF_BANNED || reason == otp::RF_KICKED)
@@ -1606,6 +1645,15 @@ void poll(double now) {
         }
     }
     if (!g_my_id) {
+        const uint8_t *auth;
+        int auth_len;
+        if (secure_session::password_ready(g_secret_key, g_public_key, &auth, &auth_len)) {
+            send_auth(auth, auth_len);
+            g_last_join_sent = now;
+        } else if (secure_session::password_trouble()) {
+            stop_with("not enough memory for the key of this server's password");
+            return;
+        }
         if (now - g_last_join_sent >= join_interval()) send_join(now);
     } else {
         prop_requests_poll(now);
