@@ -1,0 +1,214 @@
+// The secure login on our side (secure_session.h).
+#define _CRT_RAND_S
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+#include <string>
+#include <vector>
+
+#include "monocypher.h"
+#include "secure_session.h"
+#include "shared/hex.h"
+#include "shared/secure.h"
+
+namespace secure_session {
+
+struct known_server {
+    std::string address;  // host:port as the player joins it, lower case
+    uint8_t key[32];
+};
+static std::string g_path;
+static std::vector<known_server> g_known;
+static std::string g_address;
+
+static bool g_have_keys, g_have_master, g_sealed;
+static uint8_t g_secret[32], g_public[32], g_cookie[otp::COOKIE_SIZE];
+static uint8_t g_join[otp::MAX_PACKET];
+static int g_join_len;
+static uint8_t g_auth[secure::AUTH_SIZE], g_server_key[32], g_other_key[32];
+static bool g_have_server_key;
+static secure::session g_session;
+static secure::joiner g_joiner;
+static uint32_t g_split_id;
+static trouble g_problem;
+
+static known_server *find(const std::string &address) {
+    for (auto &server : g_known)
+        if (server.address == address) return &server;
+    return nullptr;
+}
+void load_known(const char *path) {
+    g_path = path;
+    g_known.clear();
+    FILE *in = fopen(path, "r");
+    if (!in) return;
+    char line[256], address[128], digits[80];
+    while (fgets(line, sizeof line, in)) {
+        known_server server;
+        if (line[0] == '#' || sscanf(line, "%127s %79s", address, digits) != 2) continue;
+        if (strlen(digits) != 64 || !hex::decode(digits, 32, server.key) || find(address)) continue;
+        server.address = address;
+        g_known.push_back(server);
+    }
+    fclose(in);
+}
+static void save_known() {
+    if (g_path.empty()) return;
+    std::string next = g_path + ".new";
+    FILE *out = fopen(next.c_str(), "w");
+    if (!out) return;
+    fprintf(out, "# The servers you joined and their keys, so opentruck notices when another one takes their place.\n");
+    for (auto &server : g_known) {
+        char digits[65];
+        hex::encode(server.key, 32, digits);
+        fprintf(out, "%s %s\n", server.address.c_str(), digits);
+    }
+    bool ok = !ferror(out);
+    ok = !fclose(out) && ok;
+    if (ok) MoveFileExA(next.c_str(), g_path.c_str(), MOVEFILE_REPLACE_EXISTING);
+    else DeleteFileA(next.c_str());
+}
+static void remember(const uint8_t key[32]) {
+    known_server *server = find(g_address);
+    if (server && !memcmp(server->key, key, 32)) return;
+    if (!server) {
+        g_known.push_back({g_address, {}});
+        server = &g_known.back();
+    }
+    memcpy(server->key, key, 32);
+    save_known();
+}
+bool known() { return find(g_address) != nullptr; }
+
+void restart() {
+    crypto_wipe(g_secret, sizeof g_secret);
+    crypto_wipe(&g_session, sizeof g_session);
+    g_session = secure::session();
+    g_joiner = secure::joiner();
+    memset(g_cookie, 0, sizeof g_cookie);
+    g_have_keys = g_have_master = g_sealed = g_have_server_key = false;
+    g_join_len = 0;
+}
+void begin(const char *host, uint16_t port) {
+    restart();
+    g_problem = NONE;
+    char address[128];
+    snprintf(address, sizeof address, "%s:%u", host, port);
+    for (char *c = address; *c; c++)
+        if (*c >= 'A' && *c <= 'Z') *c += 'a' - 'A';
+    g_address = address;
+}
+
+int join_tail(uint8_t *out) {
+    if (!g_have_keys) {
+        for (int i = 0; i < 32; i += 4) {
+            unsigned random;
+            if (rand_s(&random)) return 0;
+            memcpy(g_secret + i, &random, 4);
+        }
+        crypto_x25519_public_key(g_public, g_secret);
+        g_have_keys = true;
+    }
+    otp::secure_join join;
+    memcpy(join.session_key, g_public, sizeof join.session_key);
+    memcpy(join.cookie, g_cookie, sizeof join.cookie);
+    memcpy(out, &join, sizeof join);
+    return (int)sizeof join;
+}
+void joined_with(const uint8_t *body, int body_len) {
+    memcpy(g_join, body, (size_t)body_len);
+    g_join_len = body_len;
+}
+void on_retry(const uint8_t *body, int body_len) {
+    if (body_len >= otp::COOKIE_SIZE) memcpy(g_cookie, body, otp::COOKIE_SIZE);
+}
+bool on_hello(const uint8_t *body, int body_len, const uint8_t secret_key[64], const uint8_t public_key[32], const uint8_t **auth_out, int *auth_len) {
+    if (g_have_master) {  // our answer got lost. Always the same one: its key may only be used once
+        *auth_out = auth(auth_len);
+        return !g_sealed;
+    }
+    otp::secure_hello_body hello;
+    if (!g_have_keys || !g_join_len || body_len < (int)sizeof hello) return false;
+    memcpy(&hello, body, sizeof hello);
+    uint8_t both[secure::HASH], master[secure::HASH], no_password[otp::AUTH_PASSWORD_SIZE] = {};
+    int cookie_at = g_join_len - (int)sizeof(otp::secure_join) + (int)offsetof(otp::secure_join, cookie);
+    if (!secure::transcript(g_join, g_join_len, cookie_at, body + secure::HELLO_SIGNED, body_len - secure::HELLO_SIGNED, both) ||
+        !secure::hello_ok(hello.server_key, both, hello.sig))
+        return false;
+    if (known_server *server = find(g_address))
+        if (memcmp(server->key, hello.server_key, 32)) {
+            memcpy(g_other_key, hello.server_key, 32);
+            g_problem = OTHER_KEY;
+            return false;
+        }
+    bool ok = secure::shared_secret(g_secret, g_public, hello.session_key, false, both, master);
+    if (ok) {
+        secure::make_auth(master, both, secret_key, public_key, no_password, g_auth);
+        secure::start(master, both, g_auth, sizeof g_auth, false, &g_session);
+        memcpy(g_server_key, hello.server_key, 32);
+        crypto_wipe(g_secret, sizeof g_secret);
+        g_have_master = g_have_server_key = true;
+        *auth_out = auth(auth_len);
+    }
+    crypto_wipe(master, sizeof master);
+    return ok;
+}
+const uint8_t *auth(int *len) {
+    *len = (int)sizeof g_auth;
+    return g_have_master ? g_auth : nullptr;
+}
+void on_old_welcome() { g_problem = OLD_LOGIN; }
+
+int open(uint8_t *packet, int len, bool *half) {
+    *half = false;
+    if (!g_have_master) return 0;
+    len = secure::open(g_session, packet, len);
+    if (!len) return 0;
+    if (!g_sealed) {  // it could only make this with the login we sent, so now we know it's the one with that key
+        g_sealed = true;
+        g_problem = NONE;
+        remember(g_server_key);
+    }
+    otp::header header;
+    memcpy(&header, packet, sizeof header);
+    if (header.type != otp::SPLIT) return len;
+    len = g_joiner.add(packet + otp::HEADER_SIZE, len - otp::HEADER_SIZE, packet);
+    *half = !len;
+    return len;
+}
+bool sealed() { return g_sealed; }
+void seal(const uint8_t *packet, int len, uint32_t *send_seq, void (*send)(const uint8_t *packet, int len)) {
+    uint8_t parts[otp::MAX_SPLIT][otp::MAX_PACKET];
+    int sizes[otp::MAX_SPLIT] = {len}, count = 1;
+    if (len + otp::SEAL_SIZE <= otp::MAX_PACKET) {
+        memcpy(parts[0], packet, (size_t)len);
+    } else {
+        count = secure::split(packet, len, ++g_split_id, *send_seq + 1, parts, sizes);
+        *send_seq += (uint32_t)count;
+    }
+    for (int i = 0; i < count; i++)
+        if (int size = secure::seal(g_session, parts[i], sizes[i])) send(parts[i], size);
+}
+
+trouble problem() { return g_problem; }
+void trust() {
+    if (g_problem == OTHER_KEY) {
+        remember(g_other_key);
+    } else if (g_problem == OLD_LOGIN) {
+        for (size_t i = g_known.size(); i-- > 0;)
+            if (g_known[i].address == g_address) g_known.erase(g_known.begin() + i);
+        save_known();
+    }
+    g_problem = NONE;
+}
+void server_id(char out[33]) {
+    out[0] = 0;
+    if (!g_sealed || !g_have_server_key) return;
+    uint8_t hash[32];
+    crypto_blake2b(hash, sizeof hash, g_server_key, sizeof g_server_key);
+    hex::encode(hash, 16, out);
+}
+
+}  // namespace secure_session

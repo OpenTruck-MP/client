@@ -73,6 +73,13 @@ static void cmd_net(const ot_state *s, const char *args) {
         g_auto_session = false;
         if (g_config.autoconnect && g_config.host[0])
             g_host->log("[core] net: auto-connect paused (`net connect` or `config reload` resumes it)");
+    } else if (count >= 1 && !strcmp(verb, "trust")) {  // the server has another key than before, and that's fine
+        if (net::trust_server()) {
+            g_auto_paused = false;
+            g_host->log("[core] net: ok, join it again");
+        } else {
+            g_host->log("[core] net: nothing to trust, no server had another key than before");
+        }
     } else if (count >= 1 && !strcmp(verb, "info")) {  // info [host] [port]
         const char *host = count >= 2 ? arg1 : g_config.host;
         int port = count >= 3 ? atoi(arg2) : g_config.port;
@@ -225,7 +232,7 @@ void tick_watch() {
 static void cmd_help() {
     static const char *const lines[] = {
         "ping | pos | build | threads | info | local | config | config reload",
-        "net connect <host> [port] [name] | net disconnect | net status | net info [host] [port] | net sync [1|2]",
+        "net connect <host> [port] [name] | net disconnect | net status | net trust | net info [host] [port] | net sync [1|2]",
         "net trailers on|off | net record <file.csv>|off | collide on|off | remote [mode clone|rv]",
         "update | update check | update install | logs | logs send | key | key export | key import <file> | key link",
         "spawn [m right] | despawn | trailer | trailer off | spawnmode clone|share | move circle|follow|park|stop",

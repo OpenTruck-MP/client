@@ -46,6 +46,7 @@ const char *remote_name(uint16_t id) {
     }
 }
 bool removed(removal *) { return false; }
+bool untrusted() { return !g_connected && getenv("OT_PREVIEW_UNTRUSTED"); }
 bool load_identity(const char *) { return true; }
 identity_note last_identity_note() { return IN_NONE; }
 bool sign_text(const char *, uint8_t *, uint8_t *) { return true; }

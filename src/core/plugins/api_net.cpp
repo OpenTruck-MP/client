@@ -27,7 +27,7 @@ plugin_msg::link &link_for(const std::string &id) {
 void pump(const std::string &id, plugin_msg::link &l) {
     l.pump(runtime_now(), [&](uint32_t mid, const std::string &value) {
         uint8_t body[otp::MAX_PACKET];
-        int len = plugin_msg::write_body(body, otp::MAX_PACKET - otp::HEADER_SIZE, id, l.out_stream, mid, &value);
+        int len = plugin_msg::write_body(body, otp::MAX_BODY, id, l.out_stream, mid, &value);
         if (len) net::send_plugin_msg(otp::PLUGIN_MSG, body, len);
     });
 }

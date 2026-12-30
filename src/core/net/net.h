@@ -29,6 +29,11 @@ void set_log(log_fn fn);
 // host: IPv4 literal, "localhost" or a hostname (resolved asynchronously; joining starts once it resolves).
 // nonce 0 = pick a random one.
 bool connect(const char *host, uint16_t port, const char *name, uint32_t nonce, double now);
+// The secure login (net/secure_session.h). untrusted(): we stopped because the server isn't the one we know from before.
+constexpr uint8_t REFUSED_UNTRUSTED = 0xfe;  // refused(), next to otp::RF_*
+bool untrusted();
+bool trust_server();               // the player says it's fine: the next connect() takes it. false = nothing to say yes to
+bool secure_with(char id[33]);     // false: not joined, or with the old login. id = the server key's fingerprint
 void disconnect(bool send_leave);  // closes the socket; send_leave=false on a core reload (the server keeps our id via the nonce)
 bool active();                     // socket open (joined or still joining)
 uint16_t my_id();                  // 0 until WELCOME

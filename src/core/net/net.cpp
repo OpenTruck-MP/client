@@ -18,6 +18,7 @@
 #include "shared/otvalid.h"
 #include "../quat.h"
 #include "keyfile.h"
+#include "secure_session.h"
 #include "monocypher.h"
 
 namespace net {
@@ -34,6 +35,7 @@ static uint16_t g_my_id;
 static double g_last_receive, g_last_join_sent, g_welcome_time, g_last_send, g_now;
 static uint64_t g_states_sent, g_packets_received;
 static uint32_t g_server_features;  // otp::FT_* from WELCOME, 0 = an older server
+static int g_auth_tries;          // SECURE_AUTHs without an answer
 static int g_join_tries;          // JOINs since the last WELCOME (backoff)
 static uint8_t g_refuse_reason;   // last REFUSE reason (0 = none) since connect()
 static char g_last_error[96];     // last connection problem, for status_text()
@@ -237,16 +239,28 @@ bool sign_text(const char *text, uint8_t public_key[32], uint8_t signature[64]) 
     return true;
 }
 
-static void send_packet(const uint8_t *packet, int len) {
+static void send_plain(const uint8_t *packet, int len) {
     if (g_socket == INVALID_SOCKET) return;
     sendto(g_socket, (const char *)packet, len, 0, (const sockaddr *)&g_server_addr, sizeof g_server_addr);
     g_last_send = g_now;
+}
+static void send_packet(const uint8_t *packet, int len) {
+    if (secure_session::sealed()) secure_session::seal(packet, len, &g_send_seq, send_plain);
+    else send_plain(packet, len);
 }
 static void send_msg(uint8_t type, const void *body = nullptr, int body_len = 0) {
     uint8_t packet[otp::MAX_PACKET];
     int len = otp::write_header(packet, type, ++g_send_seq, g_my_id);
     if (body_len) memcpy(packet + len, body, body_len);
     send_packet(packet, len + body_len);
+}
+
+// Never sealed: the server knows a repeat by its bytes, also when we could already open something else it sent.
+static void send_auth(const uint8_t *auth, int auth_len) {
+    uint8_t packet[otp::MAX_PACKET];
+    int len = otp::write_header(packet, otp::SECURE_AUTH, ++g_send_seq, 0);
+    memcpy(packet + len, auth, (size_t)auth_len);
+    send_plain(packet, len + auth_len);
 }
 
 static otp::world_time_body g_world_time;
@@ -420,19 +434,19 @@ void set_map_style_handler(map_style_handler handler) { g_map_style_handler = ha
 static rules_handler g_rules_handler;
 void set_rules_handler(rules_handler handler) { g_rules_handler = handler; }
 bool send_chat(const void *body, int body_len) {
-    if (!g_my_id || body_len > otp::MAX_PACKET - otp::HEADER_SIZE) return false;
+    if (!g_my_id || body_len > otp::MAX_BODY) return false;
     send_msg(otp::CHAT_SEND, body, body_len);
     return true;
 }
 static plugin_handler g_plugin_handler;
 void set_plugin_handler(plugin_handler handler) { g_plugin_handler = handler; }
 bool send_plugin_get(const void *body, int body_len) {
-    if (!g_my_id || body_len > otp::MAX_PACKET - otp::HEADER_SIZE) return false;
+    if (!g_my_id || body_len > otp::MAX_BODY) return false;
     send_msg(otp::PLUGIN_GET, body, body_len);
     return true;
 }
 bool send_plugin_msg(uint8_t type, const void *body, int body_len) {
-    if (!g_my_id || (type != otp::PLUGIN_MSG && type != otp::PLUGIN_ACK) || body_len > otp::MAX_PACKET - otp::HEADER_SIZE)
+    if (!g_my_id || (type != otp::PLUGIN_MSG && type != otp::PLUGIN_ACK) || body_len > otp::MAX_BODY)
         return false;
     send_msg(type, body, body_len);
     return true;
@@ -597,8 +611,8 @@ bool send_traffic_create(const traffic_create_msg &msg) {
 static int16_t quantize_unit(float v) { return (int16_t)lrintf((v < -1 ? -1 : v > 1 ? 1 : v) * 32767.0f); }  // -1..1 -> i16
 bool send_traffic_state(uint32_t time_ms, const traffic_car_msg *cars, int count, int own_cars) {
     if (!g_my_id) return false;
-    for (int first = 0; first < count; first += otp::MAX_TRAFFIC_PER_PACKET) {
-        int in_packet = count - first < otp::MAX_TRAFFIC_PER_PACKET ? count - first : otp::MAX_TRAFFIC_PER_PACKET;
+    for (int first = 0; first < count; first += otp::SEND_TRAFFIC_PER_PACKET) {
+        int in_packet = count - first < otp::SEND_TRAFFIC_PER_PACKET ? count - first : otp::SEND_TRAFFIC_PER_PACKET;
         uint8_t body[otp::MAX_PACKET - otp::HEADER_SIZE];
         otp::traffic_state_head head = {time_ms, (uint8_t)in_packet};
         memcpy(body, &head, sizeof head);
@@ -622,7 +636,7 @@ bool send_traffic_state(uint32_t time_ms, const traffic_car_msg *cars, int count
 }
 bool send_traffic_remove(const uint32_t *cars, int count, bool all) {
     if (!g_my_id) return false;
-    const int per_packet = (otp::MAX_PACKET - otp::HEADER_SIZE - (int)sizeof(otp::traffic_remove_head)) / 4;
+    const int per_packet = (otp::MAX_BODY - (int)sizeof(otp::traffic_remove_head)) / 4;
     for (int first = 0; first < count || (all && first == 0); first += per_packet) {
         int in_packet = count - first < per_packet ? count - first : per_packet;
         if (in_packet < 0) in_packet = 0;
@@ -640,7 +654,7 @@ static uint8_t g_traffic_caps = otp::TC_SHARED;
 void set_traffic_raw_handler(traffic_raw_handler handler) { g_traffic_raw = handler; }
 bool send_traffic_raw(uint8_t type, const void *body, int body_len) {
     if (!g_my_id || (type != otp::TRAFFIC_LANE && type != otp::TRAFFIC_HANDOVER && type != otp::TRAFFIC_TRAILERS) ||
-        body_len > otp::MAX_PACKET - otp::HEADER_SIZE)
+        body_len > otp::MAX_BODY)
         return false;
     send_msg(type, body, body_len);
     return true;
@@ -747,15 +761,38 @@ static void on_traffic_remove(uint16_t owner, const uint8_t *body, int body_len)
     g_traffic_handlers.remove(owner, ids, head.count, (head.flags & otp::TR_ALL) != 0);
 }
 
+static void join_from_start() {  // the next JOIN is a new login
+    g_my_id = 0;
+    g_welcome_time = 0;
+    secure_session::restart();
+}
 static void send_join(double now) {
-    uint8_t body[sizeof(otp::join_body) + otp::MAX_NAME + 1];
+    g_last_join_sent = now;
+    g_join_tries++;
+    int auth_len;
+    if (const uint8_t *auth = secure_session::auth(&auth_len)) {  // they have our JOIN, only the end is missing
+        if (++g_auth_tries < 5) {
+            send_auth(auth, auth_len);
+            return;
+        }
+        secure_session::restart();  // they forgot about it, a restart for example
+    }
+    g_auth_tries = 0;
+    uint8_t body[sizeof(otp::join_body) + otp::MAX_NAME + 2 + sizeof(otp::secure_join)];
     otp::join_body join = {g_session.nonce, otp::VERSION, (uint8_t)strlen(g_session.name)};
     memcpy(body, &join, sizeof join);
     memcpy(body + sizeof join, g_session.name, join.name_len);
     body[sizeof join + join.name_len] = games::running().id;
-    send_msg(otp::JOIN, body, (int)sizeof join + join.name_len + 1);
-    g_last_join_sent = now;
-    g_join_tries++;
+    int len = (int)sizeof join + join.name_len + 1;
+    if (g_have_key) {
+        int tail = secure_session::join_tail(body + len + 1);
+        if (tail) {
+            body[len] = otp::JF_SECURE;
+            len += 1 + tail;
+            secure_session::joined_with(body, len);
+        }
+    }
+    send_msg(otp::JOIN, body, len);
 }
 // 1 s for the first 5 tries, then 2, 4, 8 s: a dead or restarting server isn't flooded, a live one answers the first.
 static double join_interval() { return g_join_tries < 5 ? 1.0 : g_join_tries < 8 ? 2.0 : g_join_tries < 11 ? 4.0 : 8.0; }
@@ -764,7 +801,7 @@ static double join_interval() { return g_join_tries < 5 ? 1.0 : g_join_tries < 8
 static int pack_part(int kind, int first, int *count) {
     int size = otp::HEADER_SIZE + (int)sizeof(otp::acc_head), in_part = 0;
     while (first + in_part < g_local_acc_count[kind] && in_part < 255 &&
-           size + 1 + (int)strlen(g_local_acc_paths[kind][first + in_part]) <= otp::MAX_PACKET)
+           size + 1 + (int)strlen(g_local_acc_paths[kind][first + in_part]) <= otp::HEADER_SIZE + otp::MAX_BODY)
         size += 1 + (int)strlen(g_local_acc_paths[kind][first + in_part++]);
     *count = in_part;
     return first + in_part;
@@ -844,6 +881,8 @@ bool connect(const char *host, uint16_t port, const char *name, uint32_t nonce, 
     }
     g_session.nonce = nonce;
     g_my_id = 0;
+    g_auth_tries = 0;
+    secure_session::begin(host, port);
     // Receivers drop packets whose seq isn't newer than the last one. A reloaded core starts with fresh statics, so seed from the
     // host clock (continuous across reloads): 4 per ms is far more than we send, and seq_diff copes with the wrap.
     uint32_t seed = (uint32_t)(int64_t)(now * 4000.0);
@@ -915,6 +954,7 @@ void disconnect(bool send_leave) {
     closesocket(g_socket);
     g_socket = INVALID_SOCKET;
     g_my_id = 0;
+    secure_session::restart();
     g_have_world_time = false;
     g_have_weather = g_have_sky = false;
     clear_remotes(send_leave ? "disconnect" : "core reload");
@@ -948,6 +988,62 @@ bool removed(removal *out) {
 bool active() { return g_socket != INVALID_SOCKET; }
 uint16_t my_id() { return g_my_id; }
 bool roster_ready(double now) { return g_my_id && g_welcome_time && now - g_welcome_time >= 1.0; }
+
+// The server isn't who we know from before: stay off until the player says so (`net trust`).
+static void stop_untrusted() {
+    bool key = secure_session::problem() == secure_session::OTHER_KEY;
+    snprintf(g_last_error, sizeof g_last_error, "%s", key ? "this server has another key than last time" : "this server only offers the old login now");
+    g_log("[net] %s; not joining. If the host changed something, `net trust` and join again. If not, it may be somebody else's server",
+          g_last_error);
+    disconnect(false);
+    g_refuse_reason = REFUSED_UNTRUSTED;
+}
+bool trust_server() {
+    if (secure_session::problem() == secure_session::NONE) return false;
+    secure_session::trust();
+    g_refuse_reason = 0;
+    g_last_error[0] = 0;
+    return true;
+}
+bool untrusted() { return g_refuse_reason == REFUSED_UNTRUSTED && secure_session::problem() != secure_session::NONE; }
+bool secure_with(char id[33]) {
+    secure_session::server_id(id);
+    return id[0] != 0;
+}
+// What may reach the switch in poll(): the length, or 0. Once the login is secure that's only what the server sealed.
+static int take_packet(uint8_t *packet, int len, double now) {
+    otp::header header;
+    if (len > otp::MAX_PACKET || !otp::read_header(packet, len, &header)) return 0;
+    bool half;
+    if (int opened = secure_session::open(packet, len, &half)) return opened;
+    if (half) g_last_receive = now;
+    if (half || g_my_id) return secure_session::sealed() || half ? 0 : len;  // joined with the old login: as it is
+    const uint8_t *body = packet + otp::HEADER_SIZE;
+    int auth_len, body_len = len - otp::HEADER_SIZE;
+    bool waiting = secure_session::auth(&auth_len) != nullptr;
+    switch (header.type) {
+    case otp::SECURE_RETRY:
+        if (waiting || !g_have_key) return 0;
+        secure_session::on_retry(body, body_len);
+        send_join(now);
+        return 0;
+    case otp::SECURE_HELLO: {
+        const uint8_t *auth;
+        if (g_have_key && secure_session::on_hello(body, body_len, g_secret_key, g_public_key, &auth, &auth_len)) send_auth(auth, auth_len);
+        else if (secure_session::problem() == secure_session::OTHER_KEY) stop_untrusted();
+        return 0;
+    }
+    case otp::WELCOME:
+        if (waiting) return 0;
+        if (!secure_session::known()) return len;  // a server from before the secure login
+        // Anybody on the way could have sent this. Go on trying, and only tell the player when nothing better comes
+        secure_session::on_old_welcome();
+        if (g_join_tries >= 5) stop_untrusted();
+        return 0;
+    case otp::REFUSE: return waiting ? 0 : len;
+    default: return 0;
+    }
+}
 
 static void on_state(remote_player &remote, const otp::header &header, const uint8_t *body, int body_len, double now) {
     if (body_len < (int)sizeof(otp::state_body)) return;
@@ -1120,7 +1216,9 @@ void poll(double now) {
         if (from.sin_addr.s_addr != g_server_addr.sin_addr.s_addr || from.sin_port != g_server_addr.sin_port)
             continue;  // only the server
         otp::header header;
-        if (!otp::read_header(packet, len, &header)) continue;
+        len = take_packet(packet, len, now);
+        if (g_socket == INVALID_SOCKET) return;
+        if (!len || !otp::read_header(packet, len, &header)) continue;
         g_packets_received++;
         g_last_receive = now;
         const uint8_t *body = packet + otp::HEADER_SIZE;
@@ -1135,7 +1233,8 @@ void poll(double now) {
                 g_ghost_owned = false;                             // and its GHOST
                 g_server_state_hz = 0;
                 for (auto &pending : g_prop_requests) pending.request = 0;
-                g_log("[net] joined as player %u", header.player);
+                char id[33];
+                g_log("[net] joined as player %u (%s%s)", header.player, secure_with(id) ? "secure login, server key " : "old login", id);
                 g_welcome_time = now;
                 g_next_acc_send = 0;  // announce accessories right away
             }
@@ -1230,8 +1329,7 @@ void poll(double now) {
             }
             if (header.player == g_my_id) {
                 g_log("[net] server dropped us (%s); rejoining", reason < 6 ? reason_names[reason] : "?");
-                g_my_id = 0;
-                g_welcome_time = 0;
+                join_from_start();
                 clear_remotes("we were dropped");
                 break;
             }
@@ -1395,8 +1493,7 @@ void poll(double now) {
         } else if (g_join_tries) {
             snprintf(g_last_error, sizeof g_last_error, "no answer from the server");
         }
-        g_my_id = 0;
-        g_welcome_time = 0;
+        join_from_start();
         clear_remotes("server timeout");
         g_last_receive = now;  // next report in another 5 s
     }

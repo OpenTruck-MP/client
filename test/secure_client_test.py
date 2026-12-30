@@ -1,0 +1,204 @@
+"""The client's secure login against real servers: which server it believes, and that old servers still work.
+
+  python test/secure_client_test.py <secure_client.exe> <opentruck_server.exe> <server tools folder> [opentruck_server.exe from before the secure login]
+
+Uses ports 43220 to 43239. Prints PASS/FAIL per check, exit code = failures. About 35 s.
+"""
+import os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+
+client, server, tools = (os.path.abspath(a) for a in sys.argv[1:4])
+old_server = os.path.abspath(sys.argv[4]) if len(sys.argv) > 4 else None
+folder = tempfile.mkdtemp(prefix="ot_client_")
+running, fails, lock = [], [], threading.Lock()
+
+
+def check(ok, what, more=""):
+    with lock:
+        print("PASS" if ok else "FAIL", what, "" if ok else more, flush=True)
+        if not ok:
+            fails.append(what)
+
+
+def start(port, layouts, exe=server, *args):
+    os.makedirs(os.path.join(folder, layouts), exist_ok=True)
+    log = open(os.path.join(folder, layouts, "server.log"), "a")
+    p = subprocess.Popen([exe, "--config", "off", "--port", str(port), "--http", "off", "--plugins", "off", "--public-map", "off", "--max-per-ip", "0",
+                          "--layouts", os.path.join(folder, layouts), "--cmd", os.path.join(folder, layouts, "cmd.txt"), *args], stdout=log, stderr=log)
+    running.append(p)
+    time.sleep(0.7)
+    return p
+
+
+def stop(p):
+    p.kill()
+    p.wait()
+
+
+def join(port, who, seconds=2.0, *more):
+    out = subprocess.run([client, "127.0.0.1", str(port), os.path.join(folder, who + ".key"), os.path.join(folder, who + ".known"), str(seconds), *more],
+                         capture_output=True, text=True, timeout=60).stdout
+    found = re.search(r"RESULT id=(\d+) joins=(\d+) server=(\S+) stopped=(\d)", out)
+    if not found:
+        return 0, 0, "-", False, out
+    return int(found[1]), int(found[2]), found[3], found[4] == "1", out
+
+
+def text(name):
+    try:
+        with open(os.path.join(folder, name), errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def test_known():
+    a = start(43220, "a")
+    first = join(43220, "ann")
+    check(first[0] and first[2] != "-" and first[2] in text("a/server.log"), "a new server: secure login, and both show the same server key", first[4])
+    check("127.0.0.1:43220 " in text("ann.known"), "it is remembered")
+    stop(a)
+    a = start(43220, "a")
+    check(join(43220, "ann")[2] == first[2], "after a restart it's still the known one")
+    stop(a)
+    b = start(43220, "b")
+    before = text("ann.known")
+    other = join(43220, "ann")
+    check(not other[0] and other[3] and "joined from" not in text("b/server.log"), "another server at that address: the client stops", other[4])
+    check(text("ann.known") == before, "and doesn't take the new key by itself")
+    yes = join(43220, "ann", 3, "trust")
+    check(yes[0] and yes[2] != first[2], "until the player says so", yes[4])
+    check(join(43220, "ann")[0] and not join(43220, "ann")[3], "then it's the known one")
+    stop(b)
+
+
+def test_old_server():
+    if not old_server:
+        return
+    a = start(43221, "o1", old_server)
+    got = join(43221, "bob")
+    check(got[0] and got[1] == 1 and got[2] == "-" and "key" in text("o1/server.log"), "a server from before: the old login works", got[4])
+    stop(a)
+    a = start(43221, "o2")
+    check(join(43221, "bob")[2] != "-", "once it's updated the client uses the new login")
+    stop(a)
+    a = start(43221, "o3", old_server)
+    got = join(43221, "bob", 7)
+    check(not got[0] and got[3], "from then on the old login isn't taken from it", got[4])
+    log = text("o3/server.log")
+    check(not re.search(r"'secure' key [0-9a-f]{16}", log), "and it never got a signature for the old one")
+    got = join(43221, "bob", 9, "trust")
+    check(got[0] and got[2] == "-", "until the player says so", got[4])
+    stop(a)
+
+
+class Between(threading.Thread):
+    """Somebody on the way: passes packets on and changes them with `change(packet, up)` -> list of packets to send."""
+
+    def __init__(self, port, to, change):
+        super().__init__(daemon=True)
+        self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.s.bind(("127.0.0.1", port))
+        self.up = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.up.bind(("127.0.0.1", 0))
+        self.to, self.change, self.client, self.inject = ("127.0.0.1", to), change, None, b""
+        for s in (self.s, self.up):
+            s.settimeout(0.005)
+        self.start()
+
+    def run(self):
+        while True:
+            for s, up in ((self.s, True), (self.up, False)):
+                try:
+                    data, who = s.recvfrom(2048)
+                except OSError:
+                    continue
+                if up:
+                    self.client = who
+                for packet in self.change(data, up):
+                    (self.up if up else self.s).sendto(packet, self.to if up else self.client)
+
+
+HEAD = struct.Struct("<HBBIHH")
+JOIN, WELCOME, REFUSE, PLAYER_REMOVE = 1, 2, 3, 7
+
+
+def test_between():
+    start(43222, "m")
+    seen = {"tail": 0, "joins": 0}
+
+    def strip(packet, up):  # hide that the client can do the secure login
+        if up and packet[3] == JOIN:
+            seen["joins"] += 1
+            flags = 12 + 7 + packet[18] + 1
+            return [packet[:flags]]
+        return [packet]
+    Between(43223, 43222, strip)
+    straight = join(43222, "cat")
+    known = text("cat.known").replace(":43222", ":43223")
+    with open(os.path.join(folder, "cat.known"), "a") as f:
+        f.write(known)
+    got = join(43223, "cat", 7)
+    check(straight[0] and seen["joins"] and not got[0] and got[3], "somebody hides the secure login: the client that knows the server stops", got[4])
+
+    def noisy(packet, up):  # fakes and repeats around a normal session
+        out = [packet, packet]
+        if not up:
+            _, _, _, seq, player, _ = HEAD.unpack_from(packet)
+            for body in (bytes([4, 3]) + b"bye", b"\x05"):
+                out.append(HEAD.pack(0x544F, 1, PLAYER_REMOVE, seq + 1, player, 0) + body)
+            bad = bytearray(packet)
+            bad[len(bad) // 2] ^= 1
+            out.append(bytes(bad))
+            if packet[3] not in (0x43, 0x44):
+                out.append(HEAD.pack(0x544F, 1, REFUSE, seq, 0, 0) + b"\x04")
+                out.append(HEAD.pack(0x544F, 1, WELCOME, seq, 999, 0) + struct.pack("<HHB", 20, 5000, 32))
+        else:
+            out.append(HEAD.pack(0x544F, 1, 4, 1, 1, 0))  # LEAVE in their name
+            bad = bytearray(packet)
+            bad[-1] ^= 1
+            if packet[3] != JOIN:
+                out.append(bytes(bad))
+        return out
+    Between(43224, 43222, noisy)
+    got = join(43224, "dan", 6)
+    check(got[0] and got[0] != 999 and got[1] == 1 and got[2] != "-", "fakes, changed packets and repeats all the time: one join, stays in", got[4])
+
+
+def test_lost():
+    start(43226, "l")
+    left = {"welcome": 3}
+
+    def lose(packet, up):  # everything else the server says arrives
+        if not up and packet[3] == WELCOME and left["welcome"]:
+            left["welcome"] -= 1
+            return []
+        return [packet]
+    Between(43227, 43226, lose)
+    got = join(43227, "fay", 6)
+    check(got[0] and not left["welcome"] and text("l/server.log").count("joined from") == 1, "the first WELCOMEs get lost: it asks again and is in", got[4])
+
+
+def test_restart():
+    a = start(43225, "r")
+    out = []
+    t = threading.Thread(target=lambda: out.append(join(43225, "eve", 12)))
+    t.start()
+    time.sleep(2)
+    stop(a)
+    time.sleep(1)
+    start(43225, "r")
+    t.join()
+    check(out[0][0] and out[0][1] == 2, "the server restarts: the client logs in again by itself", out[0][4])
+
+
+try:
+    tests = [threading.Thread(target=t) for t in (test_known, test_old_server, test_between, test_lost, test_restart)]
+    [t.start() for t in tests]
+    [t.join() for t in tests]
+finally:
+    for p in running:
+        p.kill()
+        p.wait()
+    shutil.rmtree(folder, ignore_errors=True)
+print(len(fails), "failed")
+sys.exit(len(fails))

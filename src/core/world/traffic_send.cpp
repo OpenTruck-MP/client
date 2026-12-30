@@ -159,7 +159,7 @@ static void send_lanes(uint32_t time_ms, const sent_car *const *cars, int count)
         otp::traffic_lane_car wire = {cars[i]->net_id, lane.item, lane.lane, lane.kind, dist};
         memcpy(body + at, &wire, sizeof wire);
         at += sizeof wire;
-        if (++head.count == otp::MAX_TRAFFIC_LANES) {
+        if (++head.count == otp::SEND_TRAFFIC_LANES) {
             memcpy(body, &head, sizeof head);
             net::send_traffic_raw(otp::TRAFFIC_LANE, body, at);
             head.count = 0;
@@ -182,7 +182,7 @@ static void send_trailers(uint32_t time_ms, const sent_car *const *cars, int cou
         placement_t places[otp::MAX_TRAFFIC_TRAILERS];
         int n = traffic_car_trailers(cars[i]->vehicle, places, otp::MAX_TRAFFIC_TRAILERS);
         if (!n) continue;
-        if (at + entry_max > (int)sizeof body) {
+        if (at + entry_max > otp::MAX_BODY) {
             memcpy(body, &head, sizeof head);
             net::send_traffic_raw(otp::TRAFFIC_TRAILERS, body, at);
             head.count = 0;

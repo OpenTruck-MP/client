@@ -17,7 +17,8 @@ static void log_line(const char *fmt, ...) {
     va_start(args, fmt);
     vprintf(fmt, args);
     va_end(args);
-    printf("\n");
+    printf("  (%.1f)\n", GetTickCount64() / 1000.0);
+    fflush(stdout);
 }
 static double now_s() { return GetTickCount64() / 1000.0; }
 static std::set<uint32_t> g_props;
@@ -27,7 +28,11 @@ static void on_prop(const net::prop_msg &msg) {
 }
 static void on_remove(uint32_t) {}
 static std::set<uint32_t> g_listed;
-static void on_list(const uint32_t *ids, int count) { g_listed = std::set<uint32_t>(ids, ids + count); }
+static int g_lists;
+static void on_list(const uint32_t *ids, int count) {
+    g_listed = std::set<uint32_t>(ids, ids + count);
+    g_lists++;
+}
 
 static void run(double secs) {
     for (double end = now_s() + secs; now_s() < end; Sleep(5)) net::poll(now_s());
@@ -50,9 +55,12 @@ int main(int argc, char **argv) {
         net::send_prop(msg);
         run(0.1);
     }
-    run(17);  // the last repeats, and two PROP_LIST rounds
+    run(11);  // the last repeats
+    g_lists = 0;
+    for (int i = 0; i < 60 && !g_lists; i++) run(0.5);  // a list from after that. It comes every 5 s, and may be lost too
+    if (!g_lists) printf("no list came\n");
     printf("%d asked, %d seen, %d on the server\n", want, (int)g_props.size(), (int)g_listed.size());
-    failed += (int)g_listed.size() != want;
+    failed += !g_lists || (int)g_listed.size() != want;
     net::disconnect(true);
     printf("%s\n", failed ? "FAILED" : "passed");
     return failed;

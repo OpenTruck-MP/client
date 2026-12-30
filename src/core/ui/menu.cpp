@@ -37,6 +37,7 @@ struct menu_snapshot {
     char host[64];
     uint16_t port;
     char name[otp::MAX_NAME + 1];
+    bool untrusted;               // stopped: not the server we know
     uint64_t tick;                // GetTickCount64 at publish: stale = no game frames (main menu)
 };
 static ui_shared<menu_snapshot> g_menu_snapshot;
@@ -70,6 +71,7 @@ void menu_frame(const ot_state *s) {
         snap.port = session.port;
         snprintf(snap.name, sizeof snap.name, "%s", session.name);
     }
+    snap.untrusted = net::untrusted();
     snap.tick = GetTickCount64();
     g_menu_snapshot.publish(snap);
 }
@@ -619,6 +621,10 @@ static void page_servers(const menu_snapshot &snap) {
     } else if (snap.active) {
         banner(ui_col::WARN, ui_icon::REFRESH, "Connecting...", snap.status, 110, "Cancel", BUTTON_GHOST, &clicked);
         if (clicked) ui_post_command("net disconnect");
+    } else if (snap.untrusted) {
+        banner(ui_col::BAD, ui_icon::INFO, "This may not be the server you know", "Its key changed or is missing. Ask the host if that's right before you trust it.", 110,
+               "Trust it", BUTTON_DANGER, &clicked);
+        if (clicked) ui_post_command("net trust");
     } else if (!can_join) {
         banner(ui_col::ACCENT, ui_icon::INFO, "Load your profile to join a server", "You can browse the list from here.", 0, nullptr,
                BUTTON_GHOST, &clicked);

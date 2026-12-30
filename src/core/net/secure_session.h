@@ -1,0 +1,40 @@
+// Our side of the secure login (shared/secure.h, PROTOCOL.md "Secure login") and the servers we know by their key. net.cpp owns the
+// socket and asks this file what to send and what to believe. Game thread.
+#pragma once
+#include <stdint.h>
+
+#include "shared/otp.h"
+
+namespace secure_session {
+
+enum trouble : uint8_t {
+    NONE,
+    OTHER_KEY,  // the server at this address showed another key than the last times
+    OLD_LOGIN,  // it only offers the old login now, but did the secure one before
+};
+
+void load_known(const char *path);  // known_servers.txt, without one they are only remembered until the core unloads
+void begin(const char *host, uint16_t port);  // connect(): another server
+void restart();                     // log in again from the start, with new session keys
+bool known();                       // we have a key for this server: never take the old login from it
+
+int join_tail(uint8_t *out);        // the secure_join for a JOIN. 0 = no random source
+// Remember the JOIN body as we sent it (both sides sign it).
+void joined_with(const uint8_t *body, int body_len);
+void on_retry(const uint8_t *body, int body_len);
+// SECURE_HELLO: true = *auth is the SECURE_AUTH body to send.
+bool on_hello(const uint8_t *body, int body_len, const uint8_t secret_key[64], const uint8_t public_key[32], const uint8_t **auth, int *auth_len);
+const uint8_t *auth(int *len);      // to send it again, null = we aren't that far
+void on_old_welcome();              // a WELCOME without a seal although known(): ignored, but maybe the player should know
+
+// The length without the seal, 0 = not from our server (or half of a SPLIT, *half). `packet` holds MAX_PACKET.
+int open(uint8_t *packet, int len, bool *half);
+bool sealed();                      // everything goes through seal() now
+// Calls send(packet, len) once, or twice when it needs a SPLIT.
+void seal(const uint8_t *packet, int len, uint32_t *send_seq, void (*send)(const uint8_t *packet, int len));
+
+trouble problem();                  // since begin()
+void trust();                       // the player says it's fine: take the new key, or the old login
+void server_id(char out[33]);       // the key of the server we're on, for people to compare. "" = none
+
+}  // namespace secure_session

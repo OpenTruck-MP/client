@@ -15,6 +15,7 @@
 #include "identity.h"
 #include "keyfile.h"
 #include "net.h"
+#include "secure_session.h"
 #include "shared/hex.h"
 
 namespace identity {
@@ -70,6 +71,8 @@ void init(const ot_host *host) {
     char path[300];
     key_path(path, sizeof path);
     net::load_identity(path);
+    snprintf(path, sizeof path, "%sknown_servers.txt", g_host->data_dir);
+    secure_session::load_known(path);
     protect_kept_keys();
     switch (net::last_identity_note()) {
     case net::IN_PROTECTED:

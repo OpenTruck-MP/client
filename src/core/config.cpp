@@ -176,6 +176,11 @@ void autoconnect_tick(double now) {
     }
     if (!in_game || g_auto_paused || now < g_auto_next_try) return;
     uint8_t refused = net::refused();
+    if (refused == net::REFUSED_UNTRUSTED) {
+        g_host->log("[core] auto: not joining, %s:%u isn't the server we know; auto-connect paused until `net trust`", g_config.host, g_config.port);
+        g_auto_paused = true;
+        return;
+    }
     if (refused && refused != otp::RF_FULL) {  // wrong protocol version or bad name: retrying won't help
         g_host->log("[core] auto: the server refused us (%u); auto-connect paused until `config reload` or `net connect`", refused);
         g_auto_paused = true;
