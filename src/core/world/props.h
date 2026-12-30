@@ -5,6 +5,7 @@
 
 void props_init(const ot_host *host);  // after persist: picks up props that survived a hot reload
 void props_shutdown();               // keeps props alive across the reload (shared memory), no game calls
+void props_world_teardown();         // the world is being destroyed (teardown.cpp): removes every prop now
 bool props_frame();                  // game thread: deferred releases; true = props to draw (install the draw hook)
 void props_cmd(const char *args);    // "model ..." command, args after "model"
 bool props_any();                    // something to draw (so the caller can install the draw hook)

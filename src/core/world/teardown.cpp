@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <stdio.h>
 
+#include "props.h"
 #include "traffic.h"
 #include "../core_internal.h"
 #include "../hook.h"
@@ -41,10 +42,15 @@ static void despawn_ours_guarded() {
     } __except (fault_filter(GetExceptionInformation())) {
         g_host->log("[core] teardown: fault while despawning our rvs");
     }
+    __try {
+        props_world_teardown();
+    } __except (fault_filter(GetExceptionInformation())) {
+        g_host->log("[core] teardown: fault while removing our props");
+    }
 }
 static void teardown_detour(void *traffic) {
     if (g_host) {
-        g_host->log("[core] teardown: the traffic manager %p is going away; despawning our AI cars and rvs first", traffic);
+        g_host->log("[core] teardown: the traffic manager %p is going away; despawning our AI cars, rvs and props first", traffic);
         despawn_ours_guarded();
     }
     g_teardown_orig(traffic);

@@ -1705,6 +1705,31 @@ void props_shutdown() {
     g_host = nullptr;
 }
 
+// Props left in the world made ATS hang on quit: it counts them as "unremoved actors" and never finishes (2026-12-29, 6 of 6
+// sessions with server props). No frames are drawn any more here, so nothing waits for the render pass. After a load the
+// server sends its props again, when the client rejoins.
+void props_world_teardown() {
+    if (!g_state) return;
+    int count = 0, actors = 0, stuck = 0;
+    for (auto &prop : g_state->props) {
+        if (!prop.state) continue;
+        prop.state = 2;
+        count++;
+        actors += prop.actor != nullptr;
+        stuck += prop.actor && !phys_server();
+        remove_collision(prop);
+        __try {
+            if (is_model(prop.model)) release(prop.model);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            if (g_host) g_host->log("[props] #%u: releasing the model faulted", prop.id);
+        }
+        memset(&prop, 0, sizeof prop);
+    }
+    if (count && g_host)
+        g_host->log("[props] world teardown: removed %d prop(s), %d with collision%s", count, actors,
+                    stuck ? " (no physics server any more: colliders left behind)" : "");
+}
+
 bool props_frame() {
     if (!g_state) return false;
     void *ctrl = game_ctrl();
