@@ -110,7 +110,7 @@ DWORD WINAPI worker(void *) {
             logged = true;
             if (!jobs.empty()) g_host->log("[stats] sent %zu finished job%s", jobs.size(), jobs.size() == 1 ? "" : "s");
         } else {
-            if (!failed_wait) g_host->log("[stats] the site didn't take it: %s", ok ? ("HTTP " + std::to_string(status)).c_str() : err);
+            if (!failed_wait) g_host->log("[stats] the site didn't take it: %s", status ? ("HTTP " + std::to_string(status)).c_str() : err);
             failed_wait = !failed_wait ? FIRST_WAIT_MS : failed_wait * 2 > MAX_WAIT_MS ? MAX_WAIT_MS : failed_wait * 2;
             wait = failed_wait;
         }

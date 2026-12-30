@@ -33,8 +33,10 @@ class Site(http.server.BaseHTTPRequestHandler):
             refused.append(body)
         got.append((step[0], body, dict(self.headers)))
         self.send_response(503 if no else 200)
-        self.send_header('Content-Length', '0')
+        page = b'x' * 3000 if no else b''  # an error page bigger than the client reads
+        self.send_header('Content-Length', str(len(page)))
         self.end_headers()
+        self.wfile.write(page)
 
     def log_message(self, *args):
         pass
@@ -58,6 +60,7 @@ def at(*names):
 check(not at('start', 'alone', 'alone2'), 'nothing is sent without a server')
 check(len(at('joined')) >= 2 and all(set(b) == {'id', 'game'} for b in at('joined')), f"a ping right away and again: {len(at('joined'))}")
 check(all(re.fullmatch('[0-9a-f]{32}', b['id']) and b['game'] == 'ats' for _, b, _ in got), 'a random number and the game')
+check(any("didn't take it: HTTP 503" in line for line in lines), 'the log says which error the site gave')
 jobs = [j for b in at('job') for j in b.get('jobs', [])]
 check(len(jobs) == 2 and jobs[0] == jobs[1] and jobs[0]['km'] == 322, f'a refused job comes again with the same number, then never more: {jobs}')
 check(at('off')[-1:] == [{**at('joined')[0], 'stop': True}] and not at('off2'), 'off: out of the count at once, then silence')

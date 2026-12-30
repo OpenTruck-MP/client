@@ -127,7 +127,9 @@ bool ui_config_write(const char *key, const char *value) {
     bool done = false;
     if (out) {
         char line[512];
+        bool line_open = false;  // the last line had no line break (a file edited by hand)
         while (in && fgets(line, sizeof line, in)) {
+            line_open = !strchr(line, '\n');
             if (!done && ini::match_key(line, key)) {
                 fprintf(out, "%s = %s\n", key, value);
                 done = true;
@@ -135,7 +137,7 @@ bool ui_config_write(const char *key, const char *value) {
                 fputs(line, out);
             }
         }
-        if (!done) fprintf(out, "%s = %s\n", key, value);
+        if (!done) fprintf(out, "%s%s = %s\n", line_open ? "\n" : "", key, value);
         fclose(out);
     }
     if (in) fclose(in);
