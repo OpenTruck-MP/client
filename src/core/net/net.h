@@ -177,7 +177,7 @@ typedef void (*chat_handler)(uint8_t type, uint16_t about, const uint8_t *body, 
 void set_chat_handler(chat_handler handler);  // nullptr = none (core unload)
 bool send_chat(const void *body, int body_len);
 // MAP_STYLE (players' map dots, docs/18 "Map dots"): the body goes to the handler (from poll(), game thread).
-typedef void (*map_style_handler)(const uint8_t *body, int body_len);
+typedef void (*map_style_handler)(const uint8_t *body, int body_len, bool more);  // more = MAP_STYLE_MORE
 void set_map_style_handler(map_style_handler handler);  // nullptr = none (core unload)
 typedef void (*rules_handler)(const uint8_t *body, int body_len);
 void set_rules_handler(rules_handler handler);  // RULES (world/rules.cpp), only while joined

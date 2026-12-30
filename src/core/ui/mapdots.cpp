@@ -192,27 +192,34 @@ struct style {
     uint8_t flags;
     uint32_t rgb;
 };
-static style g_styles[otp::MAX_MAP_STYLES];
-static int g_style_count;
+struct style_list {
+    style styles[otp::MAX_MAP_STYLES];
+    int count;
+};
+static style_list g_styles[2];  // MAP_STYLE, MAP_STYLE_MORE (what had no room in the first)
 static uint16_t g_style_session;  // our id when the list arrived (a new session starts with no styles)
 
-static void on_map_style(const uint8_t *body, int body_len) {
+static void on_map_style(const uint8_t *body, int body_len, bool more) {
     if (body_len < 1 || body_len < 1 + body[0] * (int)sizeof(otp::map_style_entry)) return;
     int count = body[0] < otp::MAX_MAP_STYLES ? body[0] : otp::MAX_MAP_STYLES;
+    if (g_style_session != net::my_id()) g_styles[0].count = g_styles[1].count = 0;
+    style_list &list = g_styles[more];
     for (int i = 0; i < count; i++) {
         otp::map_style_entry entry;
         memcpy(&entry, body + 1 + i * sizeof entry, sizeof entry);
-        g_styles[i] = {entry.player, entry.flags, (uint32_t)entry.rgb[0] << 16 | (uint32_t)entry.rgb[1] << 8 | entry.rgb[2]};
+        list.styles[i] = {entry.player, entry.flags, (uint32_t)entry.rgb[0] << 16 | (uint32_t)entry.rgb[1] << 8 | entry.rgb[2]};
     }
-    if (count != g_style_count) g_host->log("[mapdots] server map styles: %d player(s)", count);
-    g_style_count = count;
+    if (count != list.count) g_host->log("[mapdots] server map styles: %d player(s)%s", count, more ? " more" : "");
+    list.count = count;
+    if (!more && count < otp::SEND_MAP_STYLES) g_styles[1].count = 0;
     g_style_session = net::my_id();
 }
 
 static const style *style_of(uint16_t id) {
-    if (g_style_session != net::my_id()) g_style_count = 0;
-    for (int i = 0; i < g_style_count; i++)
-        if (g_styles[i].player == id) return &g_styles[i];
+    if (g_style_session != net::my_id()) return nullptr;
+    for (const style_list &list : g_styles)
+        for (int i = 0; i < list.count; i++)
+            if (list.styles[i].player == id) return &list.styles[i];
     return nullptr;
 }
 

@@ -1553,8 +1553,11 @@ void poll(double now) {
             }
             break;
         case otp::GHOST: on_ghost(body, body_len); break;
+        case otp::MAP_STYLE_MORE:
+            if (g_my_id && g_map_style_handler) g_map_style_handler(body, body_len, true);
+            break;
         case otp::MAP_STYLE:
-            if (g_map_style_handler) g_map_style_handler(body, body_len);
+            if (g_map_style_handler) g_map_style_handler(body, body_len, false);
             break;
         case otp::RULES:
             if (g_my_id && g_rules_handler) g_rules_handler(body, body_len);
