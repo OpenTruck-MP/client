@@ -55,13 +55,25 @@ static bool actor_world(uint8_t *body, const placement_t &ref, double *wx, doubl
     *wx = world_x(ref) + dx, *wy = pos[1], *wz = world_z(ref) + dz;
     return true;
 }
+// Body state 4..6 = crashed. The game then moves +0x28 (car and trailers) and leaves body+0x20's actor where the crash began:
+// pushed in-game 2026-12-29, +0x28 went 2.4 m (trailers 4 m), the actors 3 cm. So the actor is no pose source for a crashed car.
+bool body_crashed(const uint8_t *body) {
+    return body && *(const uint32_t *)(body + BODY_STATE) >= 4 && *(const uint32_t *)(body + BODY_STATE) <= 6;
+}
+bool car_crashed(uint8_t *car) {
+    __try {
+        return body_crashed(*(uint8_t **)(car + CAR_238));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 bool car_body_offset(uint8_t *car, float d[3]) {
     __try {
         placement_t cp;
         memcpy(&cp, car + CAR_PLACE, sizeof cp);
         uint8_t *body = *(uint8_t **)(car + CAR_238);
         double wx, wy, wz;
-        if (!body || *(uint32_t *)(body + BODY_STATE) == 3 || !actor_world(body, cp, &wx, &wy, &wz)) return false;
+        if (!body || *(uint32_t *)(body + BODY_STATE) != 1 || !actor_world(body, cp, &wx, &wy, &wz)) return false;
         vec3 v = car_frame(cp).local(wx, wy, wz);
         if (fabs(v.x) > 5 || fabs(v.y) > 3 || fabs(v.z) > 8) return false;
         d[0] = (float)v.x, d[1] = (float)v.y, d[2] = (float)v.z;

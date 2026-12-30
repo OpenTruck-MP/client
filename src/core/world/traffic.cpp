@@ -261,6 +261,25 @@ static void lock_tick(double now, bool force) {
         g_host->log("[traffic] AI traffic local: g_traffic unlocked, back to your %.2f", density);
     }
 }
+// `traffic density <0..10>`: this session only. Writes the cached value, so the user's own setting (the string) stays in config.cfg.
+static void density_cmd(const char *arg) {
+    float density = 0;
+    if (sscanf(arg, "%f", &density) != 1 || !(density >= 0 && density <= 10)) {
+        g_host->log("[traffic] density: want 0..10");
+        return;
+    }
+    uint8_t *cvar = traffic_cvar();
+    if (!cvar || *(void **)(cvar + CV_CB) == game_addr(FN_RET_FALSE)) {
+        g_host->log("[traffic] density: %s", cvar ? "traffic is off" : "g_traffic not recognised");
+        return;
+    }
+    *(float *)(cvar + CV_VALUE) = density;
+    cvar[CV_CACHED] = 1;
+    uint64_t manager = 0;
+    peek_u64((uintptr_t)game_addr(TRAFFIC_PTR), &manager);
+    if (manager) push_density((void *)manager, density);
+    g_host->log("[traffic] density %.2f for this session (your setting '%s' is kept)", density, (char *)cvar + CV_VALUE_TEXT);
+}
 static const char *mode_name(int mode) { return mode == TRAFFIC_OFF ? "off" : mode == TRAFFIC_LOCAL ? "local" : "-"; }
 void traffic_set_config(int mode) {
     g_config_mode = mode;
@@ -285,6 +304,7 @@ void traffic_shutdown() {
     traffic_tags_shutdown();
     traffic_gate_unhook();  // before the DLL unloads: the patched gate calls into it
     teardown_unhook();
+    ai_step_unhook();
     traffic_handover_shutdown();
     traffic_ai_shutdown();
     traffic_recv_shutdown();
@@ -305,6 +325,7 @@ void traffic_frame(const ot_state *s) {
     lock_tick(s->time_s, false);
     traffic_gate_tick(s);
     teardown_hook_tick();
+    ai_step_hook_tick();
     traffic_send_frame(s, joined, effective_mode() == TRAFFIC_LOCAL);
     traffic_recv_frame(s);
     traffic_ai_frame(s);
@@ -342,6 +363,8 @@ void traffic_cmd(const ot_state *s, const char *args) {
         lock_tick(s->time_s, true);
         g_host->log("[traffic] mode %s by command (config %s, server %s, in effect %s)", mode_name(g_command_mode),
                     mode_name(g_config_mode), mode_name(g_server_mode), mode_name(effective_mode()));
+    } else if (!strncmp(args, "density ", 8)) {
+        density_cmd(args + 8);
     } else if (!strcmp(args, "mode")) {
         uint8_t *cvar = traffic_cvar();
         g_host->log("[traffic] mode: config %s, command %s, server %s%s, in effect %s; g_traffic %s value '%s' cached %u/%.2f",
@@ -350,7 +373,7 @@ void traffic_cmd(const ot_state *s, const char *args) {
                     cvar ? (char *)cvar + CV_VALUE_TEXT : "", cvar ? cvar[CV_CACHED] : 0, cvar ? *(float *)(cvar + CV_VALUE) : 0.0f);
     } else if (!strncmp(args, "net ", 4) && traffic_send_cmd(args)) {
     } else {
-        g_host->log("[traffic] usage: traffic [dump] | traffic off|on|local|mode | traffic remote | traffic net on|off|auto | "
+        g_host->log("[traffic] usage: traffic [dump] | traffic off|on|local|mode | traffic density <0..10> | traffic remote | traffic net on|off|auto | "
                     "traffic draw on|off | traffic chain | traffic lane | traffic adopt test|info | traffic handover [on|off] | traffic cleanup [on|off] | traffic tags on|off|dist <m> | "
                     "traffic aispawn <chain> | aidespawn | aiinfo");
     }

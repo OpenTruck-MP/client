@@ -155,6 +155,8 @@ void traffic_ai_cmd(const ot_state *s, const char *args) {
     } else if (!strcmp(args, "aiunsnap on") || !strcmp(args, "aiunsnap off")) {
         g_unsnap = !strcmp(args, "aiunsnap on");
         g_host->log("[traffic] ai: interpolation snap time pinned in the past: %s", g_unsnap ? "on" : "off");
+    } else if (!strncmp(args, "aistep", 6)) {
+        ai_step_cmd(args[6] ? args + 7 : "");
     } else if (!strncmp(args, "ailane", 6)) {
         traffic_ai_lane_cmd(s, args + 6);
     }

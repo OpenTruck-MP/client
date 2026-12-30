@@ -104,6 +104,7 @@ struct traffic_create_msg {
     uint32_t seed;
     bool has_body_off;      // (after the spec, newer owners) the car's +0x28 -> physics actor offset, car frame, metres
     float body_off[3];
+    uint64_t cargo;         // (after the offset, newer owners) the trailer's cargo token, 0 = none
 };
 struct traffic_car_msg {
     uint32_t car;
@@ -192,9 +193,9 @@ const char *my_role();
 // still joins but ignores AUTH_CHALLENGE (no role, bans by IP/name only). my_key_id: 16 hex digits + NUL.
 bool load_identity(const char *path);
 bool my_key_id(char out[17]);
-bool sample(uint16_t id, double now, pose *out);
 // Signs text with the player key. Every use needs its own prefix, never one a server can pick (otp.h AUTH_DOMAIN).
 bool sign_text(const char *text, uint8_t public_key[32], uint8_t signature[64]);
+bool sample(uint16_t id, double now, pose *out);
 // Sync quality (docs/04 "Sync quality"). Mode 1 = fixed 150 ms delay, linear, straight extrapolation (the proven default);
 // mode 2 = adaptive delay from measured jitter, Hermite with the sent velocities, turn-aware extrapolation, and corrections
 // blended out over ~0.2 s instead of snapping. Counters count sample() frames (first call per remote per `now`).

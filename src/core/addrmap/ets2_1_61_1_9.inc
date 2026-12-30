@@ -147,6 +147,7 @@
 { 0x14097c380, 0x14097b690 },  // code sig 0+24
 { 0x140980df0, 0x140980100 },  // code sig 0+24
 { 0x140981010, 0x140980320 },  // code sig 0+24
+{ 0x1409813e0, 0x1409806f0 },  // code sig 0+24, vis sampler (traffic_ai_step.cpp)
 { 0x140981400, 0x140980710 },  // code sig 0+24
 { 0x140981af0, 0x140980e00 },  // code sig 0+24
 { 0x1409913d0, 0x1409906e0 },  // code sig 0+24

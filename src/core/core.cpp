@@ -672,6 +672,7 @@ extern "C" __declspec(dllexport) void ot_core_unhook(void) {
     jobs_unhook();
     traffic_gate_unhook();
     teardown_unhook();
+    ai_step_unhook();
     mapdots_unhook();
 }
 

@@ -3,7 +3,7 @@
 // child +0x280 = the trailer, next trailer from child +0x40 -> trailer +0x2f8). Step 1 (this file): `traffic trailers`, a
 // read-only peek at the game's own cars' trailer chains (car +0x418) to confirm the trailer object's fields (in-game 13:33:
 // trailer pose 13-15 m from its car, model built, body state 1, flags 07, netobj 0 on an own car). Step 2: senders read their
-// cars' trailer poses (traffic_car_trailers -> TRAFFIC_TRAILERS), receivers keep them per car (trailer_track) and the pool makes
+// cars' trailer poses (traffic_car_trailers -> TRAFFIC_TRAILERS), receivers keep them per car (traffic_recv.cpp) and the pool makes
 // one `ai_trailer` netobj per trailer, linked under the car's, and places them every frame like the car (`traffic aitrailers
 // on|off`, default on since 2026-10-19). The trailer has the car's components at other offsets: visibility component +0x128 (its netobj +0x130
 // = component +8, state +0x138, flags +0x268 = component +0x140), model +0xf8, body +0x120, set_placement vt+0x80. Game thread.
@@ -31,7 +31,7 @@ bool traffic_ai_trailers_enabled() { return g_enabled; }
 static placement_t plus_offset(uint8_t *model, const placement_t &p, double dy = 0);
 static bool actor_pose(uint8_t *t, placement_t *out) {
     uint8_t *body = *(uint8_t **)(t + TR_BODY), *actor = body ? *(uint8_t **)(body + BODY_ACTOR) : nullptr;
-    if (!actor) return false;
+    if (!actor || body_crashed(body)) return false;  // crashed: the actor stays behind, +0x28 is right
     const float *pos = (const float *)(actor + ACTOR_POS), *q = (const float *)(actor + ACTOR_QUAT);
     float n = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
     if (!(n > 0.9f && n < 1.1f)) return false;
@@ -78,46 +78,6 @@ int traffic_car_trailers(void *vehicle, placement_t *out, int max) {
     return n;
 }
 
-// ---- receiver: trailer keys per car on the owner's clock ----
-void trailer_track_add(trailer_track &tr, double t, int n, const placement_t *places) {
-    if (n <= 0) return;
-    if (tr.count && t <= tr.keys[tr.count - 1].t) return;
-    if (tr.count == TRAILER_KEYS) memmove(tr.keys, tr.keys + 1, sizeof(tr.keys[0]) * (TRAILER_KEYS - 1)), tr.count--;
-    trailer_track::key &k = tr.keys[tr.count++];
-    k.t = t;
-    k.n = n < MAX_AI_TRAILERS ? n : MAX_AI_TRAILERS;
-    for (int i = 0; i < k.n; i++) k.place[i] = places[i];
-}
-void trailer_track_shift(trailer_track &tr, double ms) {
-    for (int i = 0; i < tr.count; i++) tr.keys[i].t += ms;
-}
-// The trailers at owner time t: between the two keys around it (same count), else the nearest key
-int trailer_track_sample(const trailer_track &tr, double t, placement_t *out) {
-    if (!tr.count) return 0;
-    const trailer_track::key *a = &tr.keys[0], *b = a;
-    for (int i = 0; i < tr.count; i++) {
-        if (tr.keys[i].t <= t) {
-            a = b = &tr.keys[i];
-        } else {
-            b = &tr.keys[i];
-            break;
-        }
-    }
-    double f = b->t > a->t ? (t - a->t) / (b->t - a->t) : 0;
-    if (f < 0 || a->n != b->n) f = 0;
-    for (int i = 0; i < a->n; i++) {
-        const placement_t &pa = a->place[i], &pb = b->place[i];
-        double ax = world_x(pa), az = world_z(pa), bx = world_x(pb), bz = world_z(pb);
-        float dot = pa.qw * pb.qw + pa.qx * pb.qx + pa.qy * pb.qy + pa.qz * pb.qz, sg = dot < 0 ? -1.0f : 1.0f, ff = (float)f;
-        float q[4] = {pa.qw + (sg * pb.qw - pa.qw) * ff, pa.qx + (sg * pb.qx - pa.qx) * ff, pa.qy + (sg * pb.qy - pa.qy) * ff,
-                      pa.qz + (sg * pb.qz - pa.qz) * ff};
-        float len = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-        if (len < 1e-6f) len = 1, q[0] = pa.qw, q[1] = pa.qx, q[2] = pa.qy, q[3] = pa.qz;
-        out[i] = from_world(ax + (bx - ax) * f, pa.y + (pb.y - pa.y) * ff, az + (bz - az) * f, q[0] / len, q[1] / len, q[2] / len, q[3] / len);
-    }
-    return a->n;
-}
-
 // ---- pool: ai_trailer netobjs under the car's ----
 bool ai_trailers_make(ai_car &c, int n, const placement_t *places) {
     placement_t copy[MAX_AI_TRAILERS];
@@ -152,6 +112,16 @@ bool ai_trailers_make(ai_car &c, int n, const placement_t *places) {
         return false;
     }
     return true;
+}
+// The trailer model's build (0x140b89ee0) puts the landing legs down when model +0x1b8 bit 0 ("not hitched") is set. The game's
+// own init clears it; the convoy init 0x14095a9f0 sets it when the child netobj has no parent (+0x38), which ours must not have
+// (see AIT_TRAILER). So clear it here, before the model builds.
+constexpr uint32_t TRAILER_UNHITCHED = 1;
+void ai_trailers_hitch(const ai_car &c) {
+    for (int k = 0; k < c.trailers; k++) {
+        uint8_t *t = *(uint8_t **)(c.tnet[k] + AIT_TRAILER), *model = t ? *(uint8_t **)(t + TR_MODEL) : nullptr;
+        if (model) *(uint32_t *)(model + MODEL_FLAGS) &= ~TRAILER_UNHITCHED;
+    }
 }
 void ai_trailers_release(ai_car &c, bool car_ok) {
     __try {
@@ -221,8 +191,9 @@ static void place_one(ai_car &c, int k) {
         // classes (0x238 B, 0x140b89990 / 0x140b8d770) and those slots called garbage (in-game 13:49, step 'activate').
         if (vis[VIS_FLAGS] != old) vcall<void>(vis, V_VIS_CHANGED, old);
         g_activated++;
-        g_host->log("[traffic] ai trailers: trailer %d of car %p up after %d build steps: vis flags %02x, body state %u flags %02x actor %p", k,
-                    c.car, c.tbuild[k], vis[VIS_FLAGS], *(uint32_t *)(body + BODY_STATE), body[BODY_FLAGS], *(void **)(body + BODY_ACTOR));
+        g_host->log("[traffic] ai trailers: trailer %d of car %p up after %d build steps: vis flags %02x, body state %u flags %02x actor %p, model flags %08x", k,
+                    c.car, c.tbuild[k], vis[VIS_FLAGS], *(uint32_t *)(body + BODY_STATE), body[BODY_FLAGS], *(void **)(body + BODY_ACTOR),
+                    *(uint32_t *)(model + MODEL_FLAGS));
     }
     if (c.tready[k] && model && (model[ACTIVE_FLAGS] & 1) && !(model[ACTIVE_FLAGS] & MODEL_DRAWN)) model[ACTIVE_FLAGS] |= MODEL_DRAWN;
 }
@@ -315,6 +286,7 @@ static void trailer_test(const ot_state *s, bool raw) {  // raw: no body offset 
     char chain[128], trailer_chain[128];
     uint16_t variant = 0xffff;
     uint32_t seed = 0;
+    uint64_t cargo = 0;
     __try {
         uint8_t *data = *(uint8_t **)(mgr + 0xf8);
         uint64_t count = *(uint64_t *)(mgr + 0x100);
@@ -324,13 +296,14 @@ static void trailer_test(const ot_state *s, bool raw) {  // raw: no body offset 
             placement_t p;
             memcpy(&p, car + CAR_PLACE, sizeof p);
             double dx = world_x(p) - s->x, dz = world_z(p) - s->z, d = dx * dx + dz * dz;
+            if (!*(uint64_t *)(car + CAR_CARGO)) d += 1e9;  // any loaded one first
             if (d < best_d && read_chain(car, trailer_chain, sizeof trailer_chain)) best_d = d, best = car;
         }
         if (best) read_chain(best, trailer_chain, sizeof trailer_chain);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         best = nullptr;
     }
-    if (!best || !traffic_car_spec(best, chain, sizeof chain, &variant, &seed)) {
+    if (!best || !traffic_car_spec(best, chain, sizeof chain, &variant, &seed, &cargo)) {
         g_host->log("[traffic] trailer test: no own car with trailers and a spawn spec (traffic on?)");
         return;
     }
@@ -358,10 +331,10 @@ static void trailer_test(const ot_state *s, bool raw) {  // raw: no body offset 
     g_held.source = best;
     float off[3] = {0, 0, 0};
     bool have_off = !raw && car_body_offset(best, off);
-    g_held.slot = traffic_ai_spawn(chain, variant, seed, g_held.car, trailer_chain, n, g_held.trailers);
+    g_held.slot = traffic_ai_spawn(chain, variant, seed, g_held.car, trailer_chain, n, g_held.trailers, cargo);
     if (have_off) traffic_ai_set_body_offset(g_held.slot, off);
-    g_host->log("[traffic] trailer test: copy of '%s' + '%s' (%d trailers, %.0f m away) -> pool slot %d, held 25 m ahead; car body offset %s(%.2f %.2f %.2f)",
-                chain, trailer_chain, n, sqrt(best_d), g_held.slot, have_off ? "" : "NONE ", off[0], off[1], off[2]);
+    g_host->log("[traffic] trailer test: copy of '%s' + '%s' (%d trailers, %.0f m away) + cargo %llx -> pool slot %d, held 25 m ahead; car body offset %s(%.2f %.2f %.2f)",
+                chain, trailer_chain, n, sqrt(fmod(best_d, 1e9)), (unsigned long long)cargo, g_held.slot, have_off ? "" : "NONE ", off[0], off[1], off[2]);
 }
 void traffic_trailer_frame() {
     if (g_held.slot < 0) return;

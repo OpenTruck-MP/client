@@ -16,8 +16,10 @@ using namespace game;
 
 constexpr size_t TD_ACCS = 0x10;
 // The spawn spec a car keeps (1.61.3.18, from the convoy receive path 0x14097b240 that fills them on a remote car, docs/09
-// "Convoy's ai_vehicle path"): +0x510 vehicle chain string, +0x530 trailer chain string, +0x508 u32 seed, +0x55c u16 variant
-constexpr car_off TV_CHAIN{0x510}, TV_TRAILER_CHAIN{0x530}, TV_SPEC_U32{0x508}, TV_VARIANT{0x55c};
+// "Convoy's ai_vehicle path"): +0x510 vehicle chain string, +0x530 trailer chain string, +0x508 u32 seed, +0x55c u16 variant,
+// +0x568 u64 the cargo token the game picked for the trailer (0 = its definition has no cargo list)
+constexpr car_off TV_CHAIN{0x510}, TV_TRAILER_CHAIN{0x530}, TV_SPEC_U32{0x508}, TV_VARIANT{0x55c},
+                  TV_CARGO{0x568};
 
 // The definition's accessory data_paths (body, wheels): what a receiver needs to build the same car.
 static int read_paths(void *def, char (*paths)[161], int max) {
@@ -52,17 +54,19 @@ static bool read_spec(uint8_t *v, net::traffic_create_msg *msg) {
         if (!copy_prism_str(v + TV_TRAILER_CHAIN, msg->trailer_chain, sizeof msg->trailer_chain)) msg->trailer_chain[0] = 0;
         msg->variant = *(uint16_t *)(v + TV_VARIANT);
         msg->seed = *(uint32_t *)(v + TV_SPEC_U32);
+        msg->cargo = msg->trailer_chain[0] ? *(uint64_t *)(v + TV_CARGO) : 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
-bool traffic_car_spec(void *car, char *chain, size_t chain_size, uint16_t *variant, uint32_t *seed) {
+bool traffic_car_spec(void *car, char *chain, size_t chain_size, uint16_t *variant, uint32_t *seed, uint64_t *cargo) {
     net::traffic_create_msg msg = {};
     if (!read_spec((uint8_t *)car, &msg)) return false;
     snprintf(chain, chain_size, "%s", msg.chain);
     *variant = msg.variant;
     *seed = msg.seed;
+    if (cargo) *cargo = msg.cargo;
     return true;
 }
 
@@ -77,6 +81,8 @@ struct sent_car {
     double world[3], time;  // last position, for the speed
     float speed;
     bool seen;
+    bool has_body_off, crashed;  // body_off: what the receivers were told (kept once the car has crashed)
+    float body_off[3];
 };
 static sent_car g_sent[MAX_CARS];
 static uint32_t g_next_net_id = 1;
@@ -107,14 +113,17 @@ static void forget_sent(bool tell) {
     if (tell && traffic_send_count()) net::send_traffic_remove(nullptr, 0, true);
     memset(g_sent, 0, sizeof g_sent);
 }
-static bool send_create(const game_car &car, const sent_car &sent) {
+static bool send_create(const game_car &car, sent_car &sent) {
     net::traffic_create_msg msg = {};
     msg.car = sent.net_id;
     msg.type = (uint8_t)car.type;
     msg.count = car.def ? read_paths(car.def, msg.paths, 8) : 0;
     if (msg.count <= 0) return false;
     msg.has_spec = read_spec((uint8_t *)car.vehicle, &msg);
-    msg.has_body_off = msg.has_spec && car_body_offset((uint8_t *)car.vehicle, msg.body_off);  // (resent every 5 s: once known)
+    float off[3];
+    if (msg.has_spec && car_body_offset((uint8_t *)car.vehicle, off)) memcpy(sent.body_off, off, sizeof off), sent.has_body_off = true;
+    msg.has_body_off = sent.has_body_off;  // (resent every 5 s: once known)
+    memcpy(msg.body_off, sent.body_off, sizeof msg.body_off);
     return net::send_traffic_create(msg);
 }
 // A new entry for `car`, its create sent; nullptr when the table is full or the car has no paths
@@ -145,6 +154,7 @@ static void send_lanes(uint32_t time_ms, const sent_car *const *cars, int count)
     for (int i = 0; i < count; i++) {
         traffic_lane lane;
         float dist;
+        if (cars[i]->crashed) continue;  // not on its lane any more: nobody may take it over
         if (!traffic_car_lane(cars[i]->vehicle, &lane, &dist)) continue;
         otp::traffic_lane_car wire = {cars[i]->net_id, lane.item, lane.lane, lane.kind, dist};
         memcpy(body + at, &wire, sizeof wire);
@@ -199,6 +209,7 @@ static void send_trailers(uint32_t time_ms, const sent_car *const *cars, int cou
 }
 
 static void owner_frame(double now) {
+    double stamp = traffic_sim_now(now);  // the positions are those of the last physics step
     uint16_t ids[64];
     int remote_count = net::remotes(ids, 64);
     double remote_pos[64][3];
@@ -233,9 +244,11 @@ static void owner_frame(double now) {
     const sent_car *out_sent[MAX_CARS];
     int out_count = 0, created = 0, own = 0;
     for (int i = 0; i < count; i++) {
-        const game_car &car = cars[i];
+        game_car &car = cars[i];
         if (car.mode != 0) continue;  // only cars our own AI drives
         own++;
+        sent_car *sent = find_sent(car.vehicle, car.id);
+        bool crashed = car_crashed((uint8_t *)car.vehicle);
         double world[3];
         traffic_car_world(car, world);
         double nearest = 1e18;
@@ -245,23 +258,23 @@ static void owner_frame(double now) {
             if (dist_sq < nearest) nearest = dist_sq;
         }
         nearest = sqrt(nearest);
-        sent_car *sent = find_sent(car.vehicle, car.id);
         if (!sent && nearest > SEND_RANGE) continue;
         if (sent && nearest > KEEP_RANGE) continue;  // left the range: removed below (not seen)
         if (!sent) {
-            if (!(sent = add_sent(car, world, now))) continue;
+            if (!(sent = add_sent(car, world, stamp))) continue;
             created++;
         } else if (resend) {
             send_create(car, *sent);
         }
         sent->seen = true;
-        double dt = now - sent->time;
+        sent->crashed = crashed;
+        double dt = stamp - sent->time;
         if (dt > 0.05) {
             double dx = world[0] - sent->world[0], dy = world[1] - sent->world[1], dz = world[2] - sent->world[2];
             float speed = (float)(sqrt(dx * dx + dy * dy + dz * dz) / dt);
             sent->speed = speed > 120 ? sent->speed : speed;  // a jump (re-placed car) keeps the old speed
             memcpy(sent->world, world, sizeof world);
-            sent->time = now;
+            sent->time = stamp;
         }
         out_sent[out_count] = sent;
         net::traffic_car_msg &msg = out[out_count++];
@@ -283,7 +296,7 @@ static void owner_frame(double now) {
             sent.used = false;
         }
     if (gone_count) net::send_traffic_remove(gone, gone_count, false);
-    uint32_t time_ms = (uint32_t)(int64_t)(now * 1000.0);
+    uint32_t time_ms = (uint32_t)(int64_t)llround(stamp * 1000.0);
     if (out_count) net::send_traffic_state(time_ms, out, out_count, own);
     if (out_count) send_trailers(time_ms, out_sent, out_count);
     if (out_count && ++g_lane_tick >= LANE_EVERY && net::traffic_shared() && traffic_handover_enabled()) {
@@ -294,6 +307,16 @@ static void owner_frame(double now) {
     if (created || gone_count || now >= next_log) {
         next_log = now + 30;
         g_host->log("[traffic] owner: sending %d cars (%d new, %d removed) to %d player(s)", out_count, created, gone_count, positioned);
+    }
+}
+
+void traffic_send_trace(trace_car_row row) {
+    for (const auto &sent : g_sent) {
+        game_car car;
+        if (!sent.used || !sent.seen || !sent.crashed || !traffic_read_car(sent.vehicle, &car) || car.id != sent.game_id) continue;
+        char what[24];
+        snprintf(what, sizeof what, "own%u", sent.net_id);
+        row(net::my_id(), what, car.place);
     }
 }
 
@@ -312,7 +335,8 @@ void traffic_send_frame(const ot_state *s, bool joined, bool own_traffic) {
     }
     g_was_owner = owner;
     if (owner && !s->paused && s->time_s >= g_next_state) {
-        g_next_state = s->time_s + STATE_PERIOD;
+        g_next_state += STATE_PERIOD;  // (from now would add a frame to every gap)
+        if (g_next_state <= s->time_s || g_next_state > s->time_s + STATE_PERIOD) g_next_state = s->time_s + STATE_PERIOD;
         if (!g_cleared) {  // a reloaded core: start clean
             net::send_traffic_remove(nullptr, 0, true);
             g_cleared = true;
@@ -329,7 +353,7 @@ uint32_t traffic_send_adopted(void *vehicle, double now) {
     if (!traffic_read_car(vehicle, &car)) return 0;
     double world[3];
     traffic_car_world(car, world);
-    sent_car *sent = add_sent(car, world, now);
+    sent_car *sent = add_sent(car, world, traffic_sim_now(now));
     if (!sent) return 0;
     sent->seen = true;
     return sent->net_id;

@@ -110,6 +110,8 @@ struct ai_car {
     int trailers;                  // ai_trailer netobjs linked under ours (traffic_ai_trailer.cpp)
     uint8_t *tnet[MAX_AI_TRAILERS];
     placement_t tplace[MAX_AI_TRAILERS];
+    placement_t next, tnext[MAX_AI_TRAILERS];  // where they will be STEP_AHEAD_US later (traffic_ai_set_next, traffic_ai_step.cpp)
+    bool have_next;
     bool tready[MAX_AI_TRAILERS];  // handed to the game's vis handler
     int tbuild[MAX_AI_TRAILERS];
     float body_off[3];  // the car's +0x28 -> physics actor offset, car frame (traffic_ai_set_body_offset); the netobj pose is the actor's
@@ -126,6 +128,12 @@ struct ai_car {
 constexpr int64_t AI_DELAY_US = 150000;
 constexpr size_t BUF_SNAP_TS = 0x58;  // the interpolation buffer (vis +0x10) snap time (traffic_ai.cpp)
 
+// traffic_ai_step.cpp: the poses for the game's physics steps between two frames
+constexpr int64_t STEP_AHEAD_US = (int64_t)(STEP_AHEAD_MS * 1000);
+placement_t net_pose(const ai_car &c, const placement_t &place);  // traffic_ai.cpp: the car's netobj pose for that placement
+void ai_step_publish(const ai_car *const *cars, int n);
+void ai_step_clear();                       // the netobjs are about to go
+
 // traffic_ai_lane.cpp: our pool cars on the game's lanes (docs/09 "Lane attachment for received cars")
 extern bool g_ailane;                       // `traffic ailane on|off`
 void ai_lane_frame(ai_car &c);              // place_guarded, every frame once the car is up: attach / move / detach
@@ -138,19 +146,21 @@ extern bool g_update, g_solid, g_unsnap, g_bodyoff;  // `traffic aiupdate|aisoli
 uint8_t *ai_mgr();                    // the traffic manager (null without a world)
 bool ai_car_alive(const ai_car &c);   // still on the manager's remote/pending list and linked to our netobj
 // trailer_chain "" = none; with c.trailers > 0 (ai_trailers_make first) the game builds that many trailers on our child netobjs
-bool ai_spawn_guarded(ai_car &c, const char *chain, uint16_t variant, uint32_t seed, const char *trailer_chain = "");
+bool ai_spawn_guarded(ai_car &c, const char *chain, uint16_t variant, uint32_t seed, const char *trailer_chain = "",
+                      uint64_t cargo = 0);
 void ai_despawn_guarded(ai_car &c, bool car_ok);
 // traffic_ai_trailer.cpp: the car's trailers through `ai_trailer` child netobjs (docs/09 "Trailers on received cars")
 bool ai_trailers_make(ai_car &c, int n, const placement_t *places);  // before the spawn: n netobjs linked at our netobj +0x40
 void ai_trailers_release(ai_car &c, bool car_ok);  // before the car's despawn: unlink (car_ok) or just forget the trailers
 void ai_trailers_free(ai_car &c);                  // after it: free the netobjs
+void ai_trailers_hitch(const ai_car &c);            // right after the spawn: landing legs up
 void ai_trailers_place(ai_car &c);                 // every frame after the car's own placement
 void ai_trailers_orphan(ai_car &c);                // the car's world went away: unlink our side only, free the netobjs later
 // traffic_ai_vehicle_t +0x418 first trailer; trailer: +0x28 placement (vt+0x80 set_placement writes it, like the car's), +0xf8
 // model, +0x120 body, +0x130 its netobj (remote cars), +0x268 vis-like flag byte (activate: &7 == 7 = near), +0x2f8 next trailer
 constexpr size_t TR_PLACE = 0x28, TR_MODEL = 0xf8, TR_BODY = 0x120, TR_NETOBJ = 0x130, TR_FLAGS = 0x268,
                  TR_NEXT = 0x2f8;
-constexpr car_off CAR_TRAILER{0x418}, CAR_TRAILER_CHAIN{0x530};
+constexpr car_off CAR_TRAILER{0x418}, CAR_TRAILER_CHAIN{0x530}, CAR_CARGO{0x568};  // (the cargo token the game picked, 0 = none)
 constexpr int MAX_TRAILERS = 4;
 // model +0x1a0 local offset of the drawn model from +0x28; actor (body +0x20): +0x10c position (sector-local, +0x28's sector
 // give or take a cell), +0x11c quaternion w x y z (a copy at +0x12c)

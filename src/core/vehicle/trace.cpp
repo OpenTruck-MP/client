@@ -6,6 +6,7 @@
 
 #include "../core_internal.h"
 #include "../quat.h"
+#include "../world/traffic.h"
 
 using namespace game;
 
@@ -36,6 +37,8 @@ static void trace_stop(const char *why) {
 }
 void trace_close() { trace_stop("core unload"); }
 
+static double g_car_time;
+static void car_row(unsigned player, const char *what, const placement_t &p) { row(g_car_time, player, what, p, -1); }
 void trace_frame(const ot_state *s) {
     if (!g_trace) return;
     if (s->time_s > g_trace_end) {
@@ -63,6 +66,9 @@ void trace_frame(const ot_state *s) {
                 row(t, slot.player, "trailer", p, -1);
             }
         }
+        g_car_time = t;
+        traffic_send_trace(car_row);
+        traffic_recv_trace(car_row);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         trace_stop("fault while reading");
     }

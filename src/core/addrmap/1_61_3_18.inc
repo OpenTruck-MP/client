@@ -135,6 +135,7 @@
 { 0x14097c380, 0x14097ca90 },  // code sig 0+24
 { 0x140980df0, 0x140981500 },  // code sig 0+24, lane -> wire lane field (handover)
 { 0x140981010, 0x140981720 },  // code sig 0+24, wire lane field -> lane (handover)
+{ 0x1409813e0, 0x140981af0 },  // docs/09, vis sampler (traffic_ai_step.cpp)
 { 0x140981400, 0x140981b10 },  // code sig 0+24
 { 0x140981af0, 0x140982200 },  // code sig 0+24
 { 0x1409913d0, 0x140991ae0 },  // code sig 0+24

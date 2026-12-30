@@ -519,13 +519,18 @@ bool send_traffic_create(const traffic_create_msg &msg) {
         memcpy(body + len, &msg.variant, 2);
         memcpy(body + len + 2, &msg.seed, 4);
         len += 6;
-        if (msg.has_body_off && len + 6 <= (int)sizeof body) {
+        bool cargo = msg.cargo && otv::token_ok(msg.cargo) && len + 14 <= (int)sizeof body;
+        if ((msg.has_body_off || cargo) && len + 6 <= (int)sizeof body) {  // (all zero = not known yet)
             for (int i = 0; i < 3; i++) {
                 float mm = msg.body_off[i] * 1000.0f;
                 int16_t v = (int16_t)lrintf(mm < -32767 ? -32767 : mm > 32767 ? 32767 : mm);
                 memcpy(body + len + 2 * i, &v, 2);
             }
             len += 6;
+        }
+        if (cargo) {
+            memcpy(body + len, &msg.cargo, 8);
+            len += 8;
         }
     }
     if (const char *why = otv::traffic_create(body, len)) {  // the server would refuse it (and count a strike)
@@ -638,7 +643,11 @@ static void on_traffic_create(uint16_t owner, const uint8_t *body, int body_len)
                         memcpy(&v, body + off_at + 2 * i, 2);
                         msg.body_off[i] = v / 1000.0f;
                     }
-                    msg.has_body_off = true;
+                    msg.has_body_off = msg.body_off[0] || msg.body_off[1] || msg.body_off[2];
+                }
+                if (off_at + 14 <= body_len) {  // the cargo token (newer owners)
+                    memcpy(&msg.cargo, body + off_at + 6, 8);
+                    if (!otv::token_ok(msg.cargo)) msg.cargo = 0;
                 }
             }
         }

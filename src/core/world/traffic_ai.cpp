@@ -66,14 +66,14 @@ bool ai_car_alive(const ai_car &c) {
 // The netobj pose is the car's physics actor pose (state 3 pins the actor to it and the model is drawn from the actor); an own
 // car's actor sits at +0x28 + a per-model offset (in-game 17:58: (0, 0.31, 2.26..2.70), the model offset +0x1a0 plus the
 // shape's centre), so with the offset known the netobj gets +0x28 shifted by it. Zero = +0x28 (the car drawn ~2.4 m forward).
-static placement_t net_pose(const ai_car &c) {
-    if (!g_bodyoff || (!c.body_off[0] && !c.body_off[1] && !c.body_off[2])) return c.place;
+placement_t net_pose(const ai_car &c, const placement_t &place) {
+    if (!g_bodyoff || (!c.body_off[0] && !c.body_off[1] && !c.body_off[2])) return place;
     float q[4];
-    quat_of(c.place, q);
+    quat_of(place, q);
     vec3 d = quat_rotate(q, {c.body_off[0], c.body_off[1], c.body_off[2]});
-    return from_world(world_x(c.place) + d.x, c.place.y + d.y, world_z(c.place) + d.z, c.place.qw, c.place.qx, c.place.qy, c.place.qz);
+    return from_world(world_x(place) + d.x, place.y + d.y, world_z(place) + d.z, place.qw, place.qx, place.qy, place.qz);
 }
-bool ai_spawn_guarded(ai_car &c, const char *chain, uint16_t variant, uint32_t seed, const char *trailer_chain) {
+bool ai_spawn_guarded(ai_car &c, const char *chain, uint16_t variant, uint32_t seed, const char *trailer_chain, uint64_t cargo) {
     __try {
         uint32_t id[2] = {0x00010000u | AI_OWNER, 0};
         c.netobj = game_fn<uint8_t *(void *, void *)>(FN_AIV_NEW)(nullptr, id);
@@ -83,18 +83,19 @@ bool ai_spawn_guarded(ai_car &c, const char *chain, uint16_t variant, uint32_t s
             return false;
         }
         field<uint8_t>(c.netobj, NETOBJ_STATE) = 1;  // not 0/3: get_placement answers
-        placement_t np = net_pose(c);
+        placement_t np = net_pose(c, c.place);
         memcpy(c.netobj + AIV_POS, &np, 16);
         memcpy(c.netobj + AIV_QUAT, &np.qw, 16);
         if (c.trailers && !ai_trailers_make(c, c.trailers, c.tplace)) trailer_chain = "";  // no netobjs: no trailers
         if (!trailer_chain) trailer_chain = "";
         prism_str_view chain_view = {0, chain, strlen(chain) + 1, 0}, trailer_view = {0, trailer_chain, strlen(trailer_chain) + 1, 0};
-        uint64_t token = 0;
+        uint64_t token = cargo;  // the cargo the owner's game picked (rand(), so the seed doesn't give it); ignored if the trailer can't
         bool ok = game_fn<bool(void *, void *, uint16_t, void *, const void *, uint32_t, float, uint8_t, uint64_t *)>(FN_AIV_SPAWN)(
             c.netobj, &chain_view, variant, &trailer_view, &c.place, seed, 0.0f, 0, &token);
         c.car = *(uint8_t **)(c.netobj + AIV_CAR);
         c.mgr = ai_mgr();
         c.ctrl = game_ctrl();
+        if (ok && c.car) ai_trailers_hitch(c);
         if (!c.quiet || !ok || !c.car) g_host->log("[traffic] ai: spawn '%s' variant %u seed %08x -> %s, netobj %p car %p mode %u", chain, variant, seed,
                     ok ? "ok" : "FAILED", c.netobj, c.car, c.car ? c.car[CAR_MODE] : 0xffu);
         return ok && c.car;
@@ -118,7 +119,7 @@ void ai_despawn_guarded(ai_car &c, bool car_ok) {
 }
 static void place_guarded(ai_car &c) {
     __try {
-        placement_t np = net_pose(c);
+        placement_t np = net_pose(c, c.place);
         memcpy(c.netobj + AIV_POS, &np, 16);
         memcpy(c.netobj + AIV_QUAT, &np.qw, 16);
         if (g_solid) {  // fresh (a stale netobj makes the game switch the car off)
@@ -279,6 +280,9 @@ void ai_trailers_orphan(ai_car &c) {
 void traffic_ai_frame(const ot_state *) {
     tick_car(g_test, "the test car");
     for (ai_car &c : g_pool) tick_car(c, "a pool car");
+    const ai_car *all[AI_MAX + 1] = {&g_test};
+    for (int i = 0; i < AI_MAX; i++) all[i + 1] = &g_pool[i];
+    ai_step_publish(all, AI_MAX + 1);
     uint64_t now = GetTickCount64();
     static uint64_t next_diag;
     if (now >= next_diag) {
@@ -302,6 +306,7 @@ void traffic_ai_frame(const ot_state *) {
                            (unsigned long long)g_netobjs_leaked);
 }
 void traffic_ai_shutdown() {
+    ai_step_clear();
     if (g_test.netobj) ai_despawn_guarded(g_test, ai_car_alive(g_test));
     for (ai_car &c : g_pool)
         if (c.netobj) ai_despawn_guarded(c, ai_car_alive(c));
@@ -333,7 +338,7 @@ void traffic_ai_log_stats() {
 }
 
 int traffic_ai_spawn(const char *chain, uint16_t variant, uint32_t seed, const placement_t &place, const char *trailer_chain, int trailers,
-                     const placement_t *trailer_places) {
+                     const placement_t *trailer_places, uint64_t cargo) {
     if (!chain || !chain[0] || !build_ok() || !ai_mgr()) return -1;
     for (int i = 0; i < AI_MAX; i++) {
         ai_car &c = g_pool[i];
@@ -343,7 +348,7 @@ int traffic_ai_spawn(const char *chain, uint16_t variant, uint32_t seed, const p
         c.place = place;
         c.trailers = trailer_chain && trailer_chain[0] && trailers > 0 ? (trailers < MAX_AI_TRAILERS ? trailers : MAX_AI_TRAILERS) : 0;
         for (int k = 0; k < c.trailers; k++) c.tplace[k] = trailer_places[k];
-        if (ai_spawn_guarded(c, chain, variant, seed, c.trailers ? trailer_chain : "")) return i;
+        if (ai_spawn_guarded(c, chain, variant, seed, c.trailers ? trailer_chain : "", cargo)) return i;
         if (c.netobj) ai_despawn_guarded(c, ai_car_alive(c));
         c = ai_car{};
         return -1;
@@ -368,6 +373,13 @@ void traffic_ai_set_trailers(int slot, int n, const placement_t *places) {
     ai_car &c = g_pool[slot];
     for (int k = 0; k < c.trailers && k < n; k++) c.tplace[k] = places[k];
 }
+void traffic_ai_set_next(int slot, const placement_t &place, int n, const placement_t *places) {
+    if (!traffic_ai_alive(slot)) return;
+    ai_car &c = g_pool[slot];
+    c.next = place;
+    for (int k = 0; k < c.trailers; k++) c.tnext[k] = k < n ? places[k] : c.tplace[k];
+    c.have_next = true;
+}
 int traffic_ai_trailer_netobjs(int slot, uint8_t **out, int max) {
     if (!traffic_ai_alive(slot)) return 0;
     int n = 0;
@@ -381,6 +393,7 @@ void traffic_ai_set(int slot, const placement_t &place, uint32_t lights) {
     if (!traffic_ai_alive(slot)) return;
     ai_car &c = g_pool[slot];
     c.place = place;  // applied by traffic_ai_frame
+    c.have_next = false;
     uint64_t now = GetTickCount64();
     if (lights & LAMP_BLINK_LEFT) c.lit_left = now;
     if (lights & LAMP_BLINK_RIGHT) c.lit_right = now;

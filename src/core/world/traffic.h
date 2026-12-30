@@ -24,9 +24,23 @@ namespace game { struct placement_t; }
 constexpr int AI_MAX = 24;
 // trailer_chain + trailers (> 0) + their poses: the game builds the car's trailers on our ai_trailer netobjs (traffic_ai_trailer.cpp)
 int traffic_ai_spawn(const char *chain, uint16_t variant, uint32_t seed, const game::placement_t &place, const char *trailer_chain = "",
-                     int trailers = 0, const game::placement_t *trailer_places = nullptr);
+                     int trailers = 0, const game::placement_t *trailer_places = nullptr, uint64_t cargo = 0);  // cargo: token, 0 = none
+// Where the car and its trailers will be STEP_AHEAD_MS after the pose just set (call after traffic_ai_set / _set_trailers)
+constexpr double STEP_AHEAD_MS = 66.667;
+void traffic_ai_set_next(int slot, const game::placement_t &place, int trailers, const game::placement_t *trailer_places);
+// traffic_ai_step.cpp: the pose for each physics step
+void ai_step_hook_tick();
+void ai_step_unhook();
+void ai_step_cmd(const char *args);           // `traffic aistep [on|off]`
+double traffic_sim_now(double wall_s);        // the time of the game's last physics step on the wall clock (s)
 void traffic_ai_set_body_offset(int slot, const float d[3]);
-bool car_body_offset(uint8_t *car, float d[3]);  // an own car's +0x28 -> actor offset in its frame (false: no actor / state 3)  // the car's +0x28 -> physics actor offset (car frame; default 0)
+bool car_body_offset(uint8_t *car, float d[3]);  // an own car's +0x28 -> actor offset in its frame (false: no actor, or not driving normally)  // the car's +0x28 -> physics actor offset (car frame; default 0)
+bool body_crashed(const uint8_t *body);  // physics body state 4..6
+bool car_crashed(uint8_t *car);           // an own car that has crashed
+// `trace`: our crashed cars ("own<net id>") and the received cars drawn near us ("net<id>" = played keys, "drawn<id>" = the car)
+typedef void (*trace_car_row)(unsigned player, const char *what, const game::placement_t &place);
+void traffic_send_trace(trace_car_row row);
+void traffic_recv_trace(trace_car_row row);
 void traffic_ai_set_trailers(int slot, int n, const game::placement_t *places);  // every frame, like traffic_ai_set
 int traffic_ai_trailer_netobjs(int slot, uint8_t **out, int max);  // handover: the trailer netobjs to unlink after the adoption
 bool traffic_ai_alive(int slot);              // false once the game destroyed it (world unload); the slot is free again
@@ -109,8 +123,8 @@ uint32_t traffic_send_adopted(void *car, double now);  // handover: register an 
 bool traffic_send_release(uint32_t net_id);   // handover: another player took our car: destroy it, forget it, TRAFFIC_REMOVE it
 void traffic_send_status();                   // one line for `traffic remote`
 bool traffic_send_cmd(const char *args);      // `traffic net on|off|auto`; false = not one of those
-// an own car's spawn spec (chain, variant, seed), as sent in TRAFFIC_CREATE
-bool traffic_car_spec(void *car, char *chain, size_t chain_size, uint16_t *variant, uint32_t *seed);
+// an own car's spawn spec (chain, variant, seed, cargo token), as sent in TRAFFIC_CREATE
+bool traffic_car_spec(void *car, char *chain, size_t chain_size, uint16_t *variant, uint32_t *seed, uint64_t *cargo = nullptr);
 
 // ---- teardown.cpp: despawn our AI cars and rvs before the game tears the world down ----
 void teardown_hook_tick();
