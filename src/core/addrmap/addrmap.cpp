@@ -21,6 +21,11 @@ static const uint64_t k_map_1_62_3_2[][2] = {
 static const uint64_t k_map_ets2_1_61_1_9[][2] = {
 #include "ets2_1_61_1_9.inc"
 };
+// ETS2 1.62.4.2 (Steam build 27379130): the same engine commit as ATS 1.62.3.2 (25ba9cb527ff). 1_62_3_2.inc composed with an
+// ATS 1.62.3.2 -> ETS2 1.62.4.2 remap, hash row in ets2_1_62_4_2.manual.txt.
+static const uint64_t k_map_ets2_1_62_4_2[][2] = {
+#include "ets2_1_62_4_2.inc"
+};
 
 // vehicle_shared grew 0xfb0 -> 0xfd8: a new 0x28-byte array at 0x690 (the constructor 0x14085eac0; every subclass field
 // after it moved by the same amount, checked with tools/re/fndiff.py on the physics_vehicle and physics_trailer constructors).
@@ -57,6 +62,7 @@ static const shift_row k_shift_1_62_2_2[] = {
 
 // 1.62.3.2: struct layouts as 1.62.2.2 (offcheck.py verdicts identical for every source constant; unitdiff.py: only the bus
 // job classes changed, which the client does not use), so it shares k_shift_1_62_2_2.
+// ETS2 1.62.4.2: as ATS 1.62.3.2 (unitdiff.py: 1311/1311 classes the same; pairdiff.py: no struct offset differs), same rows.
 
 static const build_t k_builds[] = {
     {games::ATS, "1.61.3.1", "da49adfbbbdb", 0x142256940, nullptr, 0, nullptr, 0},
@@ -69,6 +75,8 @@ static const build_t k_builds[] = {
     {games::ETS2, "1.61.1.9", "05126873bfae", 0x142256638, k_map_ets2_1_61_1_9,
      sizeof k_map_ets2_1_61_1_9 / sizeof k_map_ets2_1_61_1_9[0], k_shift_ets2_1_61_1_9,
      sizeof k_shift_ets2_1_61_1_9 / sizeof k_shift_ets2_1_61_1_9[0]},
+    {games::ETS2, "1.62.4.2", "25ba9cb527ff", 0x1422a83b8, k_map_ets2_1_62_4_2,
+     sizeof k_map_ets2_1_62_4_2 / sizeof k_map_ets2_1_62_4_2[0], k_shift_1_62_2_2, sizeof k_shift_1_62_2_2 / sizeof k_shift_1_62_2_2[0]},
 };
 
 const uint64_t (*g_va_map)[2];
