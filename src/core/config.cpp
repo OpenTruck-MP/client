@@ -9,6 +9,7 @@
 #include "world/traffic.h"
 #include "net/update.h"
 #include "net/logsend.h"
+#include "net/stats.h"
 #include "../common/otupd.h"  // OT_DEFAULT_UPDATE_URL
 #include "../common/ini.h"
 
@@ -51,6 +52,8 @@ void config_load() {
     config_default_name(g_config.name, sizeof g_config.name);
     char update_url[512] = OT_DEFAULT_UPDATE_URL;  // no update_url line = our host; an empty value turns updates off
     bool auto_update = true, upload_logs = true;   // upload_logs: on by default for the alpha (docs/17)
+    bool on_map = true, counted = true;            // public_map: on = both, minimal = only counted, off = neither
+    char stats_url[256] = OT_DEFAULT_STATS_URL;
     char key_id[17] = "";
     net::my_key_id(key_id);
     char path[MAX_PATH];
@@ -82,13 +85,18 @@ void config_load() {
                     "update_url = " OT_DEFAULT_UPDATE_URL "\n"
                     "auto_update = 1\n"
                     "# 1 = send your opentruck and ATS log to the update server every few minutes (names and paths removed)\n"
-                    "upload_logs = 1\n",
+                    "upload_logs = 1\n"
+                    "# on = your name and truck are on opentruck.xyz/map and you count in its stats, minimal = only counted,\n"
+                    "# without a name or position, off = nothing is sent\n"
+                    "public_map = on\n",
                     otp::DEFAULT_SERVER, otp::DEFAULT_PORT, otp::MAX_NAME, g_config.name);
             fclose(file);
             g_host->log("[core] config: wrote defaults to %s", path);
         }
         upd::configure(update_url, auto_update);
         logsend::configure(update_url, upload_logs, g_config.name, key_id);
+        net::set_map_share(on_map);
+        stats::configure(counted, stats_url);
         return;
     }
     char line[256];
@@ -118,11 +126,18 @@ void config_load() {
             auto_update = atoi(value) != 0;
         } else if (!_stricmp(key, "upload_logs")) {
             upload_logs = atoi(value) != 0;
+        } else if (!_stricmp(key, "public_map")) {  // a typo must not show someone who wanted to hide
+            on_map = !_stricmp(value, "on") || !strcmp(value, "1");
+            counted = on_map || !_stricmp(value, "minimal");
+        } else if (!_stricmp(key, "stats_url")) {
+            snprintf(stats_url, sizeof stats_url, "%s", value);
         }
     }
     fclose(file);
     upd::configure(update_url, auto_update);
     logsend::configure(update_url, upload_logs, g_config.name, key_id);
+    net::set_map_share(on_map);
+    stats::configure(counted, stats_url);
     g_host->log("[core] config: server '%s' port %u name '%s' autoconnect %s remote_mode %s (a server's setting wins) sync %d",
                 g_config.host, g_config.port, g_config.name, g_config.autoconnect ? "on" : "off", g_config_remote_rv ? "rv" : "clone",
                 net::sync_mode());

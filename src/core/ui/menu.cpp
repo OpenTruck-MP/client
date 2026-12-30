@@ -79,6 +79,8 @@ static bool g_panel_shown;
 // ---- settings (config.ini), read at init on the game thread, then owned by the render thread ----
 static char g_name[otp::MAX_NAME + 1], g_list_url[256];
 static bool g_autoconnect = true, g_toasts_on = true, g_status_bar_on = true, g_upload_logs = true;
+static int g_public_map;    // 0 on, 1 minimal, 2 off
+static bool g_map_notice;   // they haven't been told yet that they're on the public map
 
 static void read_settings() {
     char value[256];
@@ -92,6 +94,11 @@ static void read_settings() {
     g_toasts_on = !ui_config_read("ui_toasts", value, sizeof value) || atoi(value) != 0;
     g_status_bar_on = !ui_config_read("ui_statusbar", value, sizeof value) || atoi(value) != 0;
     g_upload_logs = !ui_config_read("upload_logs", value, sizeof value) || atoi(value) != 0;
+    // the same rules as config_load: nothing there = on, something we don't know = off
+    g_public_map = !ui_config_read("public_map", value, sizeof value) || !_stricmp(value, "on") || !strcmp(value, "1") ? 0
+                   : !_stricmp(value, "minimal")                                                                       ? 1
+                                                                                                                       : 2;
+    g_map_notice = !ui_config_read("map_notice", value, sizeof value);
     if (ui_config_read("ui_scale", value, sizeof value) && atoi(value) > 0) ui_set_user_scale(atoi(value) / 100.0f);
     ui_config_read("server_list", g_list_url, sizeof g_list_url);
 }
@@ -288,6 +295,11 @@ static void watch_roster(const menu_snapshot &snap, unsigned seq) {
     if (initialized) {
         if (!my_id && snap.my_id) {
             toast_push(ui_col::GOOD, ui_icon::WIFI, "Connected to %s", current_server_name(snap));
+            if (g_map_notice && g_toasts_on && g_public_map == 0) {  // once
+                g_map_notice = false;
+                ui_config_write("map_notice", "1");
+                toast_push(ui_col::ACCENT, ui_icon::GLOBE, "You're on the live map at opentruck.xyz/map (F2, Settings to hide)");
+            }
         } else if (my_id && !snap.my_id) {
             toast_push(ui_col::BAD, ui_icon::WIFI, "Disconnected from the server");
         } else if (my_id && snap.my_id) {  // same session: diff the roster (a fresh join lists everyone; don't toast those)
@@ -803,6 +815,23 @@ static void page_settings(const menu_snapshot &snap) {
             if (button("Install", scaled_vec(120, 0), BUTTON_ACCENT, enabled)) ui_post_command("update install");
         }
         hint("A new core goes in when you leave the server; a new plugin after a game restart.");
+    }
+    settings_end();
+
+    settings_begin(ui_icon::GLOBE, "Live map and stats");
+    {
+        static const char *const VALUES[] = {"on", "minimal", "off"};
+        static const char *const LABELS[] = {"On: show me on opentruck.xyz/map and count me", "Minimal: only count me and my finished jobs",
+                                             "Off: send nothing"};
+        ImGui::PushStyleColor(ImGuiCol_CheckMark, ui_col::ACCENT);  // the theme's dark tick is for orange boxes
+        for (int i = 0; i < 3; i++)
+            if (ImGui::RadioButton(LABELS[i], &g_public_map, i)) {
+                ui_config_write("public_map", VALUES[i]);
+                ui_post_command("config refresh");
+            }
+        ImGui::PopStyleColor();
+        hint("The map shows your name, your truck and your server. Minimal sends no name, position or server.");
+        hint("Please keep it on Minimal at least if you're okay with it! It's how we know if people like opentruck.");
     }
     settings_end();
 

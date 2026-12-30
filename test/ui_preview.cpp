@@ -1,7 +1,7 @@
 // Offline preview of the in-game UI (docs/14): runs the core's real ui/menu/servers code against stub net data, renders a few
 // frames offscreen with D3D11 and writes a PNG. No game needed, so the panel can be checked while ATS is busy.
 //
-//   ui_preview.exe <out.png> [page 0|1|2|3] [width height] [mouse_x mouse_y] [connected 0|1]
+//   ui_preview.exe <out.png> [page 0|1|2|3] [width height] [mouse_x mouse_y] [connected 0|1] [wheel clicks down]
 //   page 8 = driving (UI closed) with chat lines, page 9 = chat typing mode (the chat key)
 //
 // Data dir: build\client\ui_preview\ (made on first run; put a servers.json there, or it copies the one from
@@ -113,6 +113,7 @@ int main(int argc, char **argv) {
     int width = argc > 4 ? atoi(argv[3]) : 1920, height = argc > 4 ? atoi(argv[4]) : 1080;
     float mouse_x = argc > 6 ? (float)atof(argv[5]) : -1, mouse_y = argc > 6 ? (float)atof(argv[6]) : -1;
     g_connected = argc > 7 ? atoi(argv[7]) != 0 : true;
+    float wheel = argc > 8 ? (float)atof(argv[8]) : 0;  // needs the mouse over the page
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 
     // data dir next to the exe's build folder
@@ -205,6 +206,7 @@ int main(int argc, char **argv) {
         io.DisplaySize = ImVec2((float)width, (float)height);
         io.DeltaTime = 0.08f;
         io.AddMousePosEvent(mouse_x, mouse_y);
+        if (i == 10 && wheel) io.AddMouseWheelEvent(0, -wheel);
         ImGui_ImplDX11_NewFrame();
         ImGui::NewFrame();
         // a stand-in for the game behind the panel

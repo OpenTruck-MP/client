@@ -46,6 +46,8 @@ The mod uses fixed addresses in the game, so every game update needs a new table
 
 To turn it off: F2 -> Settings -> Upload logs, or `upload_logs = 0` in `config.ini`.
 
+**You're on the [live map](https://opentruck.xyz/map) by default** while you're on a server: your name, your truck and which server. The mod also tells opentruck.xyz once a minute that someone is playing, and when a job is delivered, without your name or position. F2 -> Settings -> Live map and stats has **Minimal** (only that count) and **Off**, or set `public_map` to `minimal` or `off` in `config.ini`.
+
 The connection to the game server isn't encrypted. Don't put anything private in chat.
 
 ## Working on it

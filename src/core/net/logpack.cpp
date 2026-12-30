@@ -351,7 +351,7 @@ std::string info_file(const char *data_dir, const std::string &game_version, boo
         char *setting = line;
         while (*setting == ' ' || *setting == '\t') setting++;
         setting[strcspn(setting, "\r\n")] = 0;
-        static const char *const keys[] = {"remote_mode", "sync", "traffic", "autoconnect", "upload_logs", "auto_update"};
+        static const char *const keys[] = {"remote_mode", "sync", "traffic", "autoconnect", "upload_logs", "auto_update", "public_map"};
         for (const char *key : keys) {
             if (ini::match_key(setting, key)) {
                 result += setting;

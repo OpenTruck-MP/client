@@ -25,6 +25,9 @@ struct ot_state {
     int32_t truck_wheels, trailer_wheels;
     float truck_wheel_min_z, truck_wheel_max_z, truck_wheel_max_x;
     float trailer_wheel_min_z, trailer_wheel_max_z, trailer_wheel_max_x, trailer_hook_z;
+    // ---- added 2026-12-29 (finished jobs, net/stats.h): the SDK's job.delivered event ----
+    uint32_t jobs_delivered;  // +1 per delivery since the plugin started
+    float job_km;             // how far the last one was
 };
 // Does this host's ot_state include `field`? (The core may be newer than the plugin dll.)
 #define OT_STATE_HAS(s, field) ((s)->size >= offsetof(ot_state, field) + sizeof(((ot_state *)0)->field))

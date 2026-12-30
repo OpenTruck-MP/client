@@ -585,6 +585,12 @@ void set_traffic_caps(uint8_t caps) {
     g_traffic_caps = caps;
     if (g_my_id) send_msg(otp::TRAFFIC_OWNER, &g_traffic_caps, 1);
 }
+static uint8_t g_map_share;
+void set_map_share(bool on) {
+    if (g_map_share == (uint8_t)on) return;
+    g_map_share = on;
+    if (g_my_id) send_msg(otp::MAP_SHARE, &g_map_share, 1);
+}
 static void on_traffic_create(uint16_t owner, const uint8_t *body, int body_len) {
     otp::traffic_create_body create;
     if (!g_traffic_handlers.create || body_len < (int)sizeof create) return;
@@ -1234,6 +1240,7 @@ void poll(double now) {
                 g_traffic_shared = body_len >= 7 && (body[6] & otp::TF_SHARED);
                 // TC_SHARED: we keep a clock per owner (traffic_recv.cpp), send us everyone's cars; TC_HANDOVER: set_traffic_caps
                 send_msg(otp::TRAFFIC_OWNER, &g_traffic_caps, 1);
+                send_msg(otp::MAP_SHARE, &g_map_share, 1);
                 if (body_len >= 6) {
                     uint16_t hz;
                     memcpy(&hz, body + 4, 2);

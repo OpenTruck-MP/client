@@ -142,6 +142,7 @@ bool send_traffic_remove(const uint32_t *cars, int count, bool all);
 typedef void (*traffic_raw_handler)(uint8_t type, uint16_t player, const uint8_t *body, int body_len);
 void set_traffic_raw_handler(traffic_raw_handler handler);  // nullptr = none (core unload)
 bool send_traffic_raw(uint8_t type, const void *body, int body_len);  // TRAFFIC_LANE/HANDOVER/TRAILERS; false when not joined
+void set_map_share(bool on);  // MAP_SHARE: may the server put us on the public map; sent at once on a change
 void set_traffic_caps(uint8_t caps);  // otp::TC_* we answer TRAFFIC_OWNER with (default TC_SHARED); sent at once on a change
 
 // Server jobs (JOB_POST / JOB_REMOVE, docs/11 "Server jobs"). The server owns the list and resends it every 10 s; incoming

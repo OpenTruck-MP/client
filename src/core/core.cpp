@@ -60,6 +60,7 @@
 #include "net/chat.h"
 #include "net/update.h"
 #include "net/logsend.h"
+#include "net/stats.h"
 #include "../common/otupd.h"  // OT_DEFAULT_UPDATE_URL
 #include "shared/otp.h"
 #include "../common/ini.h"
@@ -534,6 +535,7 @@ extern "C" __declspec(dllexport) int ot_core_init(const ot_host *host) {
     cplugins_init(host);  // client plugins from the joined server (docs/18 "Client plugins")
     upd::init(host);      // after config_load (update_url)
     logsend::init(host);  // after config_load (update_url, upload_logs)
+    stats::init(host);    // after config_load (public_map)
     net::set_update_handler(upd::server_request);  // CLIENT_UPDATE from the server admin (docs/16 "Pushed updates")
     g_restore_net_pending = true;  // needs the host clock: done on the first frame
     return 1;
@@ -581,6 +583,8 @@ static void core_frame_body(const ot_state *s) {
     rv_restore_once();  // before net_tick: the rv network glue needs its restored slots
     g_frame_stage = "net_tick";
     net_tick(s);  // before tick_spawn: may spawn/release, and move_net samples the freshest packets
+    g_frame_stage = "stats";
+    stats::tick(s, net::my_id() != 0);
     g_frame_stage = "clock";
     clock_tick(s->time_s);
     clock_follow(s->time_s, s->paused != 0);
@@ -676,6 +680,7 @@ extern "C" __declspec(dllexport) void ot_core_unhook(void) {
 
 extern "C" __declspec(dllexport) void ot_core_shutdown(void) {
     net::set_update_handler(nullptr);
+    stats::shutdown();    // joins its worker
     logsend::shutdown();  // joins the log upload workers (one may be asking upd:: for an update)
     upd::shutdown();      // joins the worker thread before the dll goes
     nametags_shutdown();

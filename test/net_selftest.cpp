@@ -36,6 +36,7 @@ int main(int argc, char **argv) {
     uint16_t port = (uint16_t)(argc > 2 ? atoi(argv[2]) : 42870);
     double secs = argc > 3 ? atof(argv[3]) : 6;
     net::set_log(log_line);
+    net::set_map_share(true);  // a server with --public-map shows us (its tools/map_test.py checks the rest)
     // optional: [key file] [expected role]: player key auth + PLAYER_ROLE (docs/04 "Player keys and roles")
     const char *key_file = argc > 4 ? argv[4] : nullptr, *want_role = argc > 5 ? argv[5] : nullptr;
     if (key_file && !net::load_identity(key_file)) return 1;

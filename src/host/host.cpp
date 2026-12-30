@@ -34,6 +34,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 #include "common/scssdk_telemetry_common_channels.h"
 #include "common/scssdk_telemetry_truck_common_channels.h"
 #include "common/scssdk_telemetry_common_configs.h"
+#include "common/scssdk_telemetry_common_gameplay_events.h"
 
 #include "../common/ot_api.h"
 #include "../common/ini.h"
@@ -1121,6 +1122,18 @@ SCSAPI_VOID on_configuration(const scs_event_t, const void *const event_info, co
              truck ? "" : (wheels ? "" : " (no trailer)"));
 }
 
+// A delivered job, for the job count on the website (core/net/stats.h). The game sends this for its own jobs and ours.
+SCSAPI_VOID on_gameplay(const scs_event_t, const void *const event_info, const scs_context_t) {
+    const scs_telemetry_gameplay_event_t *event = (const scs_telemetry_gameplay_event_t *)event_info;
+    if (!event || !event->id || strcmp(event->id, SCS_TELEMETRY_GAMEPLAY_EVENT_job_delivered)) return;
+    g_state.job_km = 0;
+    for (const scs_named_value_t *a = event->attributes; a && a->name; a++)
+        if (!strcmp(a->name, SCS_TELEMETRY_GAMEPLAY_EVENT_ATTRIBUTE_distance_km) && a->value.type == SCS_VALUE_TYPE_float)
+            g_state.job_km = a->value.value_float.value;
+    g_state.jobs_delivered++;
+    host_log("[host] job delivered, %.0f km", g_state.job_km);
+}
+
 // ---- test tooling (devtools.cpp, docs/21) ----
 static void dev_status_json(char *out, size_t size) {
     ULONGLONG last = g_last_frame_tick;
@@ -1193,6 +1206,8 @@ SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version, const scs_telemetry_in
     init->register_for_channel(SCS_TELEMETRY_TRUCK_CHANNEL_engine_gear, SCS_U32_NIL, SCS_VALUE_TYPE_s32,
                             SCS_TELEMETRY_CHANNEL_FLAG_none, on_gear, NULL);
     init->register_for_event(SCS_TELEMETRY_EVENT_configuration, on_configuration, NULL);
+    if (init->register_for_event(SCS_TELEMETRY_EVENT_gameplay, on_gameplay, NULL) != SCS_RESULT_ok)
+        host_log("[host] this game doesn't tell us about finished jobs");
 
     g_host.size = sizeof g_host;
     g_host.api_version = OT_API_VERSION;
