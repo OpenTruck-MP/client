@@ -47,3 +47,22 @@ struct rules_state {
         return (!active || now - heard > KEEP) && clear();
     }
 };
+
+// When to say on screen why the truck won't go faster: once it is held at the server's limit for a moment, then not again for a while.
+struct limit_notice {
+    static constexpr double NEAR_KMH = 3, HELD = 1.5, AGAIN = 300;  // seconds
+    int limit = rules_state::PLAYER;
+    double since = -1, next = 0;
+
+    bool tick(int now_limit, double kmh, double now) {
+        if (now_limit != limit) limit = now_limit, since = -1, next = 0;
+        if (limit <= 0 || kmh < limit - NEAR_KMH) {
+            since = -1;
+            return false;
+        }
+        if (since < 0) since = now;
+        if (now - since < HELD || now < next) return false;
+        next = now + AGAIN;
+        return true;
+    }
+};

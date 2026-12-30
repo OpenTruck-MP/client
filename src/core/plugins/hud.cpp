@@ -225,3 +225,5 @@ void hud_shutdown() {
     g_banners.clear();
 }
 }  // namespace cplug
+
+void hud_notice(const char *text, double seconds) { cplug::hud_toast("opentruck", text, seconds, cplug::HK_WARN); }

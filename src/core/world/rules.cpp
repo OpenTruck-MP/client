@@ -3,12 +3,14 @@
 // the callback refuses menu changes and only the cached value is written. The player's own setting stays in config.cfg and
 // comes back when they leave, also after a crash.
 #include <windows.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "../core_internal.h"
 #include "../net/chat.h"
 #include "../net/net.h"
+#include "../plugins/plugins.h"
 #include "rules_state.h"
 #include "traffic.h"
 
@@ -40,6 +42,7 @@ constexpr vdef_off VH_FUEL{0x1b8};
 constexpr float FUEL_STEP = 0.02f;  // driving takes far less than this per frame; a bigger drop is a loaded save
 
 static rules_state g_rules;
+static limit_notice g_limit_notice;
 static double g_now;
 static ULONGLONG g_next_hold;
 static void *g_capped_slot;       // the player's slot whose cap we changed
@@ -168,6 +171,12 @@ void rules_frame(const ot_state *s) {
     g_now = s->time_s;
     if (g_rules.tick(net::active(), net::my_id(), g_now)) changed();
     hold_fuel(g_rules.value[otp::RULE_FUEL] == 0);
+    int limit = g_rules.value[otp::RULE_SPEED_LIMIT];
+    if (g_limit_notice.tick(limit, fabs(s->speed) * 3.6, g_now)) {
+        char text[100];
+        snprintf(text, sizeof text, "This server limits trucks to %d km/h (%.0f mph)", limit, limit / 1.609344);
+        hud_notice(text, 6);
+    }
     ULONGLONG now = GetTickCount64();
     if (now < g_next_hold) return;
     g_next_hold = now + 250;

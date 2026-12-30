@@ -41,6 +41,11 @@ int main() {
     cut.pop_back();
     check(!take(r, cut, 92) && !take(r, {}, 92) && r.value[RULE_FATIGUE] == -1, "a cut off message changes nothing");
     check(take(r, body({}), 93) && !r.any(), "an empty list ends them all");
+    limit_notice n;
+    check(!n.tick(-1, 200, 0) && !n.tick(0, 200, 5), "no notice without a limit");
+    check(!n.tick(90, 80, 10) && !n.tick(90, 88, 20) && !n.tick(90, 88, 21) && n.tick(90, 88, 21.6), "at the limit for a moment: the notice");
+    check(!n.tick(90, 89, 30) && !n.tick(90, 50, 40) && !n.tick(90, 89, 200) && !n.tick(90, 89, 300) && n.tick(90, 89, 322), "not again for 5 minutes");
+    check(!n.tick(50, 89, 323) && n.tick(50, 50, 325), "a new limit gets its own");
     printf("%s\n", fails ? "failed" : "all passed");
     return fails;
 }
