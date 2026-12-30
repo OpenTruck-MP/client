@@ -21,6 +21,7 @@
 #include "../src/common/otupd.h"
 #include "../src/common/ini.h"
 #include "shared/games.h"
+#include "shared/otp.h"  // fnv1a
 #include "ot_rev.h"  // OT_GIT_REV (generated)
 #include "setup_res.h"
 
@@ -161,6 +162,11 @@ static std::string join_lines(const std::vector<std::string> &lines) {
     std::string text;
     for (const std::string &line : lines) text += line + "\r\n";
     return text;
+}
+// The beta server moved. Its old address is only kept as a hash.
+static bool old_server(std::string host) {
+    for (char &c : host) c = (char)tolower((unsigned char)c);
+    return otp::fnv1a(host.data(), host.size()) == 0xbe13dc53u;
 }
 static bool name_ok(const std::string &name) {
     if (name.empty() || name.size() > 32) return false;
@@ -397,6 +403,11 @@ int main(int argc, char **argv) {
         }
     }
     if (!name.empty()) ini_set(config, "name", name);
+    std::string new_server = ini_get(split_lines(config_template), "server");
+    if (!new_server.empty() && old_server(ini_get(config, "server"))) {
+        ini_set(config, "server", new_server);
+        printf("\nThe server moved, config.ini now joins %s\n", new_server.c_str());
+    }
     if (!otupd::write_file(config_path.c_str(), join_lines(config))) return fail("can't write %s", config_path.c_str());
 
     printf("\nDone. Name: %s, server: %s\n", ini_get(config, "name").c_str(), ini_get(config, "server").c_str());
