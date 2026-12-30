@@ -356,6 +356,9 @@ int main(int argc, char **argv) {
                 printf("  the manifest doesn't list both DLLs; installing the built-in build\n");
             } else if (otupd::matches(plugin_dll, *plugin_entry) && otupd::matches(core_dll, *core_entry)) {
                 printf("  the built-in build is the current one (%s)\n", release.build);
+                otupd::remember_serial((data + "\\").c_str(), release);
+            } else if (otupd::too_old((data + "\\").c_str(), release)) {
+                printf("  the server has an older build (%s); installing the built-in build\n", release.build);
             } else {
                 printf("  the server has a different build (%s); downloading it\n", release.build);
                 std::string new_plugin, new_core;
@@ -366,6 +369,7 @@ int main(int argc, char **argv) {
                     plugin_dll.swap(new_plugin);
                     core_dll.swap(new_core);
                     build = release.build;
+                    otupd::remember_serial((data + "\\").c_str(), release);
                 }
             }
         }

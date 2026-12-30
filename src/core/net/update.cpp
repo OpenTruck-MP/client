@@ -3,11 +3,12 @@
 //   opentruck-manifest 1
 //   build <git describe>
 //   api <OT_API_VERSION the release was built with>
+//   serial <Unix time of signing>
 //   file <opentruck.dll|opentruck_core.dll> <sha256 hex> <size> <path relative to update_url>
 //   sig <EdDSA signature, 128 hex digits, over every byte before this line>
 // The signature is checked against the release public key built in from client/update_pubkey.txt (tools/make_alpha.ps1 signs
 // with the matching secret key, kept outside the repo). Files whose SHA-256 differs from the installed copy are downloaded and
-// checked, then:
+// checked (a manifest with a lower serial than this build or than one we saw before is refused: otupd::too_old), then:
 //   - opentruck.dll: the running plugin is renamed aside (opentruck-old-<n>.bak, deleted on a later start) and the new one is
 //     moved into its place. It runs from the next game start.
 //   - opentruck_core.dll, same plugin API: staged in <data>\update\ with its manifest. tick() moves it over
@@ -17,9 +18,10 @@
 // A dev build (OT_GIT_REV ends in -dirty) or a dev deploy (core\dev, written by tools\deploy_client.ps1) only reports
 // updates, it never installs one. No update_url line in config.ini = OT_DEFAULT_UPDATE_URL; an empty value = off.
 // The game server (CLIENT_UPDATE, docs/04) and the web admin ("Update active users": X-OT-Update on a live log reply, docs/17)
-// can push an update (docs/16 "Pushed updates"). Both go through request_update(), `update install` does the same: check at once, install even with
-// auto_update = 0, and swap the core right away, on a server too (the network session survives the reload: core.cpp
-// persist_save_net / persist_restore_net rejoin with the same nonce). Every check above still applies.
+// can push an update (docs/16 "Pushed updates"). Both go through request_update(): check at once and swap the core right away,
+// on a server too (the network session survives the reload: core.cpp persist_save_net / persist_restore_net rejoin with the
+// same nonce). With auto_update = 0 they only tell the player about it. `update install` does the same, whatever auto_update
+// is. Every check above still applies.
 #include <windows.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -137,8 +139,8 @@ void reply(bool requested, const char *fmt, ...) {
     g_host->log("[update] %s asked for an update: %s", g_requested_by, text);
 }
 
-// install: download and stage/replace what changed. requested: an update was pushed (request_update): install, swap the
-// core at once, and report the outcome with reply().
+// install: download and stage/replace what changed. requested: an update was pushed (request_update) or the player typed
+// `update install`: swap the core at once and report the outcome with reply().
 void check(bool install, bool requested) {
     char err[200] = "";
     std::string manifest_text;
@@ -172,10 +174,20 @@ void check(bool install, bool requested) {
             new_core = &file;
         }
     }
+    if (otupd::too_old(g_host->data_dir, release)) {
+        if (new_plugin || new_core || g_core_ready) {
+            g_available = 0;
+            set_status("the update site has an older build (%s); keeping this one", release.build);
+            reply(requested, "the update site has an older build (%s); keeping this one", release.build);
+            return;
+        }
+    } else {
+        otupd::remember_serial(g_host->data_dir, release);
+    }
     bool restart = cleanup_old_plugins(plugin);
     bool live = release.api == (int)g_host->api_version;  // same plugin API: the running plugin can load the new core
     if (new_core && ((live && g_core_ready && file_matches(staged, *new_core)) || (!live && file_matches(next, *new_core)))) {
-        if (requested && live) {  // already downloaded: tick() puts it in now and reports
+        if (requested && live && install) {  // already downloaded: tick() puts it in now and reports
             InterlockedExchange(&g_apply_now, 1);
             set_status("build %s downloaded; installing it now (%s asked)", release.build, g_requested_by);
             return;
@@ -213,6 +225,7 @@ void check(bool install, bool requested) {
     }
     if (!install) {
         set_status("build %s available", release.build);
+        reply(requested, "build %s available; automatic updates are off (F2, Settings, Updates)", release.build);
         return;
     }
     if (new_core && !live && !new_plugin) {
@@ -251,8 +264,12 @@ void check(bool install, bool requested) {
         if (live) {
             char staged_manifest[MAX_PATH];
             snprintf(staged_manifest, sizeof staged_manifest, "%supdate\\manifest.txt", g_host->data_dir);
-            if (!otupd::write_file(staged_manifest, manifest_text))  // tick() can still install it, the next start may not
-                g_host->log("[update] can't save the manifest of the new core (%lu)", GetLastError());
+            if (!otupd::write_file(staged_manifest, manifest_text)) {  // install_staged checks the core against it
+                DWORD error = GetLastError();
+                set_status("can't save the manifest of the new core (%lu)", error);
+                reply(requested, "can't save the manifest of the new core (%lu)", error);
+                return;
+            }
             snprintf(g_ready_build, sizeof g_ready_build, "%s%s", release.build,
                      new_plugin ? "; the new plugin runs from the next game start" : "");
             if (requested) InterlockedExchange(&g_apply_now, 1);
@@ -277,7 +294,8 @@ DWORD WINAPI worker(void *) {
         WaitForSingleObject(g_wake, wait);
         if (g_stop) break;
         bool requested = InterlockedExchange(&g_update_requested, 0) != 0;
-        check(g_auto_install || requested, requested);
+        bool by_player = requested && !strcmp(g_requested_by, "you");
+        check(g_auto_install || by_player, requested);
         wait = RECHECK_MS;
     }
     return 0;
@@ -345,16 +363,12 @@ void tick(bool on_server) {
     if (!g_core_ready || (on_server && !g_apply_now) || !g_host) return;
     bool requested = InterlockedExchange(&g_apply_now, 0) != 0;
     InterlockedExchange(&g_core_ready, 0);
-    char staged[MAX_PATH], core[MAX_PATH];
-    snprintf(staged, sizeof staged, "%supdate\\opentruck_core.dll", g_host->data_dir);
-    snprintf(core, sizeof core, "%score\\opentruck_core.dll", g_host->data_dir);
-    if (!MoveFileExA(staged, core, MOVEFILE_REPLACE_EXISTING)) {
-        DWORD error = GetLastError();
-        set_status("can't install the new core (%lu)", error);
-        reply(requested, "can't install the new core (%lu)", error);
+    char text[300] = "the downloaded core is gone";
+    if (otupd::install_staged(g_host->data_dir, (int)g_host->api_version, "", text, sizeof text) != otupd::STAGED_INSTALLED) {
+        set_status("%s", text);
+        reply(requested, "%s", text);
         return;
     }
-    otupd::remove_staged(g_host->data_dir);  // its manifest
     set_status("installing the new core (the plugin reloads it now)");
     reply(requested, "installed %s (the core reloads now%s)", g_ready_build, on_server ? "; you stay on the server" : "");
     if (requested) {  // the next core checks in with the web server right away, so the admin page sees the new build
@@ -373,10 +387,20 @@ bool take_checkin() {
 
 void request_update(const char *from, const char *build) {
     if (!g_host) return;
-    static volatile LONG64 last_request;  // the game server sends CLIENT_UPDATE 3 times (UDP): one check per request
-    LONG64 now = (LONG64)GetTickCount64(), previous = last_request;
-    if ((previous && now - previous < 15000) || InterlockedCompareExchange64(&last_request, now, previous) != previous) return;
-    if (g_update_requested) return;  // one is pending already
+    // One request per 15 s: the game server sends CLIENT_UPDATE 3 times (UDP), and a bad one could send it all day. Kept in the
+    // process environment, because a core that was just installed starts with fresh variables.
+    static SRWLOCK lock = SRWLOCK_INIT;
+    AcquireSRWLockExclusive(&lock);
+    char last[32] = "";
+    GetEnvironmentVariableA("OPENTRUCK_LAST_UPDATE_REQUEST", last, sizeof last);
+    unsigned long long now = GetTickCount64(), previous = strtoull(last, nullptr, 10);
+    bool too_soon = previous && now - previous < 15000;
+    if (!too_soon) {
+        snprintf(last, sizeof last, "%llu", now);
+        SetEnvironmentVariableA("OPENTRUCK_LAST_UPDATE_REQUEST", last);
+    }
+    ReleaseSRWLockExclusive(&lock);
+    if (too_soon || g_update_requested) return;  // (or one is pending already)
     snprintf(g_requested_by, sizeof g_requested_by, "%s", from);
     if (!g_thread) {
         char current[sizeof g_status];

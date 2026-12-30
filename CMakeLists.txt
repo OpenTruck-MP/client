@@ -97,7 +97,12 @@ target_link_libraries(ot_sign PRIVATE monocypher)
 # Offline updater test against a served update folder (docs/16): build\client\<Config>\update_selftest.exe
 add_executable(update_selftest test/update_selftest.cpp src/core/net/update.cpp src/common/otupd.cpp)
 target_include_directories(update_selftest PRIVATE "${OT_REV_DIR}")
-target_compile_definitions(update_selftest PRIVATE OT_UPDATE_PUBKEY="${OT_UPDATE_PUBKEY}" OT_UPDATE_ALLOW_DIRTY)
+# -DOT_UPDATE_TEST_PUBKEY=<hex>: a throwaway key for this test only (test/update_test.py makes one)
+set(OT_UPDATE_TEST_PUBKEY "" CACHE STRING "Public key for update_selftest instead of update_pubkey.txt")
+if(NOT OT_UPDATE_TEST_PUBKEY)
+  set(OT_UPDATE_TEST_PUBKEY "${OT_UPDATE_PUBKEY}")
+endif()
+target_compile_definitions(update_selftest PRIVATE OT_UPDATE_PUBKEY="${OT_UPDATE_TEST_PUBKEY}" OT_UPDATE_ALLOW_DIRTY)
 target_link_libraries(update_selftest PRIVATE winhttp bcrypt monocypher)
 add_dependencies(update_selftest ot_rev)
 
@@ -114,6 +119,8 @@ add_dependencies(logs_selftest ot_rev)
 
 # Offline test of the player count and job reports (net/stats.h), run by test/stats_test.py
 add_executable(stats_selftest test/stats_selftest.cpp src/core/net/stats.cpp src/common/otupd.cpp)
+target_include_directories(stats_selftest PRIVATE "${OT_REV_DIR}")
+add_dependencies(stats_selftest ot_rev)
 target_compile_definitions(stats_selftest PRIVATE OT_UPDATE_PUBKEY="${OT_UPDATE_PUBKEY}" OT_STATS_SELFTEST)
 target_link_libraries(stats_selftest PRIVATE winhttp bcrypt monocypher)
 

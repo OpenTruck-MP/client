@@ -24,6 +24,7 @@ struct file {
 struct manifest {
     char build[96];
     int api;
+    uint64_t serial;  // Unix time of signing, only ever goes up; 0 = signed before serials existed
     std::vector<file> files;
 };
 
@@ -57,15 +58,23 @@ bool http_send(const char *method, const std::string &url, const std::string &he
                std::string *reply_headers = nullptr, const http_options *options = nullptr);
 // Checks the signature against the built-in release key, then parses. False with *err set.
 bool parse(const std::string &text, manifest *out, char *err, size_t err_size);
+// Downgrade protection. An old manifest still has a good signature, so whoever controls the site or the connection could send
+// one again. Refused: a serial below this build's commit time or below the highest one seen on this PC (<data>\update\serial).
+// To go back to an older build, sign its files again with a new serial (docs/16).
+bool too_old(const char *data_dir, const manifest &release);
+void remember_serial(const char *data_dir, const manifest &release);
 // Downloads <base_url><entry.path> and checks it against the manifest entry.
 bool download(const std::string &base_url, const file &entry, std::string *out, char *err, size_t err_size,
               cancel *cancel_token = nullptr);
 
 // Puts a core that the updater left in <data>\update\ in place, for the plugin before it loads any core (host.cpp). It must
-// match the signed manifest saved next to it or, when an older updater staged it without one, release_core: the SHA-256 (hex)
+// match the signed manifest saved next to it (which must not be too_old) or, when an older updater staged it without one, release_core: the SHA-256 (hex)
 // of the core built together with this plugin. A core that matches neither is deleted; the updater downloads it again.
 enum staged_result { STAGED_NONE, STAGED_INSTALLED, STAGED_REJECTED, STAGED_FAILED };
 staged_result install_staged(const char *data_dir, int api, const char *release_core, char *text, size_t text_size);
 void remove_staged(const char *data_dir);  // the staged core and its manifest
+// The same for core\opentruck_core.next.dll, a core for a newer plugin API. It always comes with its plugin, so only
+// release_core is accepted.
+staged_result install_next(const char *data_dir, const char *release_core, char *text, size_t text_size);
 
 }  // namespace otupd

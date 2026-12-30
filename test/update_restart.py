@@ -7,7 +7,7 @@ whose update_pubkey.txt is <key file>'s public half. Use a throwaway key: ot_sig
 plugin_run.exe. Each case has its own data folder, a local update server and a local UDP socket as the game server, so
 nothing here touches a real install or server. The cases run side by side. Exit code 0 = passed.
 """
-import functools, hashlib, http.server, os, shutil, socket, subprocess, sys, tempfile, threading
+import functools, hashlib, http.server, os, shutil, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
 key, release, old, new = (os.path.abspath(a) for a in sys.argv[1:5])
@@ -26,7 +26,7 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 
 def make_site(folder):
     os.makedirs(os.path.join(folder, "files"))
-    lines = ["opentruck-manifest 1", "build test-new", "api 1"]
+    lines = ["opentruck-manifest 1", "build test-new", "api 1", f"serial {int(time.time())}"]
     for name in DLLS:
         path = shutil.copy(os.path.join(new, name), os.path.join(folder, "files"))
         lines.append(f"file {name} {sha(path)} {os.path.getsize(path)} files/{name}")

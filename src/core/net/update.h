@@ -10,8 +10,8 @@ void configure(const char *url, bool autoinstall);  // from config_load; restart
 void shutdown();                          // from ot_core_shutdown: stops and joins the worker
 void tick(bool on_server);                // game thread, every frame: applies a downloaded core once you're off a server
                                           // (at once, on a server too, when the server or `update install` asked)
-// A pushed update (docs/16 "Pushed updates"), any thread: check now, install what is published even with auto_update = 0,
-// swap the core right away, and log "[update] <from> asked for an update: <result>". from: "server" or "web admin";
+// A pushed update (docs/16 "Pushed updates"), any thread: check now, install what is published (with auto_update = 0 only
+// say that it is there), swap the core right away, and log "[update] <from> asked for an update: <result>". from: "server" or "web admin";
 // build: the build the request named ("" = any; informational).
 void request_update(const char *from, const char *build);
 void server_request(const char *build);  // CLIENT_UPDATE (net.h update_handler): request_update("server", build)

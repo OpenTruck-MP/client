@@ -1236,12 +1236,8 @@ SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version, const scs_telemetry_in
     }
     InitializeCriticalSection(&g_ui_lock);  // never deleted: a straggling detour may still enter it during unload
     {   // the updater stages a core built for a newer plugin API as .next (docs/16): this plugin is that newer one, so use it
-        char next[MAX_PATH], staged[MAX_PATH];
-        snprintf(next, sizeof next, "%score\\opentruck_core.next.dll", g_data_dir);
-        snprintf(staged, sizeof staged, "%score\\opentruck_core.dll", g_data_dir);
-        if (GetFileAttributesA(next) != INVALID_FILE_ATTRIBUTES)
-            host_log(MoveFileExA(next, staged, MOVEFILE_REPLACE_EXISTING) ? "[host] installed the staged core update"
-                                                                          : "[host] staged core update: move failed (%lu)", GetLastError());
+        char text[300];
+        if (otupd::install_next(g_data_dir, OT_CORE_SHA256, text, sizeof text) != otupd::STAGED_NONE) host_log("[host] update: %s", text);
     }
     install_staged_core();
     core_check_reload();

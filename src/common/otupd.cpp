@@ -9,6 +9,7 @@
 #include "otupd.h"
 #include "shared/hex.h"
 #include "monocypher.h"
+#include "ot_rev.h"  // OT_BUILD_SERIAL (generated)
 
 #ifndef OT_UPDATE_PUBKEY
 #define OT_UPDATE_PUBKEY ""  // set by CMake from client/update_pubkey.txt; empty = no updates
@@ -234,6 +235,7 @@ bool parse(const std::string &text, manifest *out, char *err, size_t err_size) {
 
     memset(out->build, 0, sizeof out->build);
     out->api = -1;
+    out->serial = 0;
     out->files.clear();
     std::string body = text.substr(0, sig_at);
     bool header = false;
@@ -255,6 +257,12 @@ bool parse(const std::string &text, manifest *out, char *err, size_t err_size) {
             snprintf(out->build, sizeof out->build, "%s", line + 6);
         } else if (!strncmp(line, "api ", 4)) {
             out->api = atoi(line + 4);
+        } else if (!strncmp(line, "serial ", 7)) {
+            if (!line[7] || strlen(line + 7) > 18 || strspn(line + 7, "0123456789") != strlen(line + 7)) {
+                snprintf(err, err_size, "bad serial line");
+                return false;
+            }
+            out->serial = strtoull(line + 7, nullptr, 10);
         } else if (!strncmp(line, "file ", 5)) {
             file entry = {};
             char sha_hex[80];
@@ -285,6 +293,48 @@ bool download(const std::string &base_url, const file &entry, std::string *out, 
     return true;
 }
 
+static uint64_t seen_serial(const char *data_dir) {
+    std::string text;
+    return read_file((std::string(data_dir) + "update\\serial").c_str(), &text) ? strtoull(text.c_str(), nullptr, 10) : 0;
+}
+bool too_old(const char *data_dir, const manifest &release) {
+    return release.serial < OT_BUILD_SERIAL || release.serial < seen_serial(data_dir);
+}
+void remember_serial(const char *data_dir, const manifest &release) {
+    if (release.serial <= seen_serial(data_dir)) return;
+    std::string dir = std::string(data_dir) + "update";
+    CreateDirectoryA(data_dir, nullptr);
+    CreateDirectoryA(dir.c_str(), nullptr);
+    write_file((dir + "\\serial").c_str(), std::to_string(release.serial) + "\n");
+}
+
+static bool is_release_core(const std::string &data, const char *release_core) {
+    uint8_t want[32], got[32];
+    sha256(data.data(), data.size(), got);
+    return strlen(release_core) == 64 && hex::decode_strict(release_core, 32, want) && !memcmp(want, got, 32);
+}
+
+staged_result install_next(const char *data_dir, const char *release_core, char *text, size_t text_size) {
+    std::string next = std::string(data_dir) + "core\\opentruck_core.next.dll", data;
+    std::string core = std::string(data_dir) + "core\\opentruck_core.dll";
+    if (GetFileAttributesA(next.c_str()) == INVALID_FILE_ATTRIBUTES) return STAGED_NONE;
+    if (!read_file(next.c_str(), &data)) {
+        snprintf(text, text_size, "can't read the core for this plugin");
+        return STAGED_FAILED;
+    }
+    if (!is_release_core(data, release_core)) {
+        DeleteFileA(next.c_str());
+        snprintf(text, text_size, "threw away opentruck_core.next.dll: it isn't this plugin's core");
+        return STAGED_REJECTED;
+    }
+    if (!MoveFileExA(next.c_str(), core.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        snprintf(text, text_size, "can't install the core for this plugin (%lu)", GetLastError());
+        return STAGED_FAILED;
+    }
+    snprintf(text, text_size, "installed the core for this plugin");
+    return STAGED_INSTALLED;
+}
+
 void remove_staged(const char *data_dir) {
     std::string dir = std::string(data_dir) + "update\\";
     DeleteFileA((dir + "opentruck_core.dll").c_str());
@@ -307,6 +357,8 @@ staged_result install_staged(const char *data_dir, int api, const char *release_
         if (parse(manifest_text, &release, reason, sizeof reason)) {
             if (release.api != api) {
                 snprintf(reason, sizeof reason, "it needs plugin API %d, this is %d", release.api, api);
+            } else if (too_old(data_dir, release)) {
+                snprintf(reason, sizeof reason, "build %s is older than the last update", release.build);
             } else {
                 for (const file &entry : release.files)
                     if (!strcmp(entry.name, "opentruck_core.dll") && matches(data, entry)) ok = true;
@@ -315,9 +367,7 @@ staged_result install_staged(const char *data_dir, int api, const char *release_
             }
         }
     } else {
-        uint8_t want[32], got[32];
-        sha256(data.data(), data.size(), got);
-        ok = strlen(release_core) == 64 && hex::decode_strict(release_core, 32, want) && !memcmp(want, got, 32);
+        ok = is_release_core(data, release_core);
         if (ok) build = "of this plugin";
         else snprintf(reason, sizeof reason, "no manifest, and it isn't this plugin's core");
     }

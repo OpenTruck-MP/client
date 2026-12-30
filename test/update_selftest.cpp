@@ -5,6 +5,8 @@
 // only the core is updated (into <data dir>\core\opentruck_core.dll). Built with OT_UPDATE_ALLOW_DIRTY.
 // Without [api] it then tests a player who is on a server the whole time, in folders of their own under <data dir>: the core
 // waits, goes in at the next start (otupd::install_staged) or with `update install`, and a changed one is refused.
+// test/update_test.py runs it with sites and a throwaway key it makes itself, and then:
+//   update_selftest.exe --downgrade <url> <scratch data dir>    <url> has the folders new/, middle/, before/ and none/
 // Exit code 0 = all passed.
 #include <windows.h>
 #include <stdio.h>
@@ -56,9 +58,9 @@ struct session {  // one game start: an empty "old" core unless there is one alr
         otupd::write_file(core.c_str(), "old");
         host = {sizeof host, OT_API_VERSION, log_line, dir.c_str()};
     }
-    void start(const char *url) {
+    void start(const std::string &url, bool autoinstall = true) {
         g_log.clear();
-        upd::configure(url, true);
+        upd::configure(url.c_str(), autoinstall);
         upd::init(&host);
     }
     void stop() {
@@ -154,12 +156,92 @@ static void on_server_tests(const char *url, const std::string &base) {
     asked.stop();
 }
 
+static bool wait_log(const char *text) {
+    for (int i = 0; i < 100 && g_log.find(text) == std::string::npos; i++) Sleep(100);
+    return g_log.find(text) != std::string::npos;
+}
+static void allow_request() { SetEnvironmentVariableA("OPENTRUCK_LAST_UPDATE_REQUEST", nullptr); }
+
+// Every site is signed with the same key. new/: serial now, middle/: a bit older, before/: older than this build, none/: no serial.
+static void downgrade_tests(const std::string &url, const std::string &base) {
+    session player(base + "\\player");
+    DeleteFileA((player.dir + "update\\serial").c_str());
+    auto check = [&](const char *site) {
+        player.start(url + site);
+        upd::command("install");
+        wait_log("you asked for an update:");
+        upd::tick(true);
+        player.stop();
+        std::string core;
+        otupd::read_file(player.core.c_str(), &core);
+        return core;
+    };
+    expect(check("before/") == "old" && g_log.find("older build") != std::string::npos, "refuses a manifest from before this build");
+    expect(check("none/") == "old" && g_log.find("older build") != std::string::npos, "refuses a manifest without a serial");
+    expect(check("middle/") == "middle core", "installs a newer one");
+    expect(check("new/") == "new core", "installs the next one");
+    expect(check("middle/") == "new core" && g_log.find("older build") != std::string::npos, "refuses to go back to the one before");
+    otupd::write_file((player.dir + "update\\serial").c_str(), "garbage");
+    expect(check("before/") == "new core", "still refuses one from before this build when the stored serial is broken");
+
+    printf("\nstaged files:\n");
+    session staged(base + "\\staged");
+    DeleteFileA((staged.dir + "update\\serial").c_str());
+    staged.start(url + "middle/");
+    upd::command("check");
+    wait_result();
+    staged.stop();
+    otupd::write_file((staged.dir + "update\\serial").c_str(), "999999999999");
+    expect(staged.next_start() == otupd::STAGED_REJECTED && staged.old_core(), "the next start refuses an old one too");
+    std::string next = staged.dir + "core\\opentruck_core.next.dll";
+    char text[300], hex_hash[65];
+    uint8_t hash[32];
+    otupd::sha256("for this plugin", 15, hash);
+    for (int i = 0; i < 32; i++) snprintf(hex_hash + i * 2, 3, "%02x", hash[i]);
+    otupd::write_file(next.c_str(), "something else");
+    expect(otupd::install_next(staged.dir.c_str(), hex_hash, text, sizeof text) == otupd::STAGED_REJECTED && staged.old_core() &&
+               !exists(next), "a .next core of another plugin is refused");
+    otupd::write_file(next.c_str(), "for this plugin");
+    expect(otupd::install_next(staged.dir.c_str(), hex_hash, text, sizeof text) == otupd::STAGED_INSTALLED && !staged.old_core(),
+           "the .next core of this plugin goes in");
+
+    printf("\nasked by a server:\n");
+    session asked(base + "\\asked");
+    DeleteFileA((asked.dir + "update\\serial").c_str());
+    allow_request();
+    asked.start(url + "new/", false);
+    upd::server_request("");
+    expect(wait_log("automatic updates are off"), "auto_update = 0: only says there is one");
+    upd::tick(true);
+    expect(asked.old_core() && !exists(asked.staged), "auto_update = 0: downloads and installs nothing");
+    g_log.clear();
+    asked.stop();
+    asked.start(url + "new/", true);  // like a core reload: the variables are gone, the limit isn't
+    upd::server_request("");
+    Sleep(1500);
+    expect(asked.old_core() && g_log.find("asks us to update") == std::string::npos, "a second request right after it is ignored");
+    allow_request();
+    upd::server_request("");
+    for (int i = 0; i < 100 && asked.old_core(); i++) {
+        Sleep(100);
+        upd::tick(true);
+    }
+    expect(!asked.old_core(), "auto_update = 1: installs at once");
+    asked.stop();
+}
+
 int main(int argc, char **argv) {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    if (argc == 4 && !strcmp(argv[1], "--downgrade")) {
+        CreateDirectoryA(argv[3], nullptr);
+        downgrade_tests(argv[2], argv[3]);
+        printf("\n%s\n", g_failed ? "FAILED" : "all passed");
+        return g_failed ? 1 : 0;
+    }
     if (argc < 3) {
         printf("usage: update_selftest <update url> <data dir> [api]\n");
         return 2;
     }
-    setvbuf(stdout, nullptr, _IONBF, 0);
     static char dir[MAX_PATH];
     snprintf(dir, sizeof dir, "%s\\", argv[2]);
     char core[MAX_PATH + 32];
