@@ -33,6 +33,7 @@ static uint32_t g_send_seq;
 static uint16_t g_my_id;
 static double g_last_receive, g_last_join_sent, g_welcome_time, g_last_send, g_now;
 static uint64_t g_states_sent, g_packets_received;
+static uint32_t g_server_features;  // otp::FT_* from WELCOME, 0 = an older server
 static int g_join_tries;          // JOINs since the last WELCOME (backoff)
 static uint8_t g_refuse_reason;   // last REFUSE reason (0 = none) since connect()
 static char g_last_error[96];     // last connection problem, for status_text()
@@ -281,9 +282,42 @@ bool world_time(double *day_secs, float *rate, double *rx_at) {
 }
 static prop_handlers g_prop_handlers;
 void set_prop_handlers(const prop_handlers *handlers) { g_prop_handlers = handlers ? *handlers : prop_handlers{}; }
+// Create requests the server hasn't answered (PROP_ACK). Only with servers that know request ids: an older one would make a
+// second prop out of a repeat.
+struct prop_request {
+    uint32_t request;  // 0 = free
+    double next_send;
+    int tries, len;
+    uint8_t body[sizeof(otp::prop_body) + otp::MAX_PROP_PATH + sizeof(otp::prop_attach) + 4];
+};
+constexpr int PROP_REQUEST_TRIES = 6;  // over about 10 s
+static prop_request g_prop_requests[32];
+static void prop_requests_poll(double now) {
+    for (auto &pending : g_prop_requests) {
+        if (!pending.request || now < pending.next_send) continue;
+        if (pending.tries >= PROP_REQUEST_TRIES) {
+            g_log("[net] the server didn't answer a request for a new prop");
+            pending.request = 0;
+            continue;
+        }
+        send_msg(otp::PROP_SET, pending.body, pending.len);
+        pending.next_send = now + 0.4 * (1 << (pending.tries < 3 ? pending.tries : 3));
+        pending.tries++;
+    }
+}
+static void on_prop_ack(const uint8_t *body, int body_len) {
+    otp::prop_ack_body ack;
+    if (body_len < (int)sizeof ack) return;
+    memcpy(&ack, body, sizeof ack);
+    for (auto &pending : g_prop_requests)
+        if (pending.request && pending.request == ack.request) {
+            pending.request = 0;
+            if (!ack.id) g_log("[net] the server refused a new prop");
+        }
+}
 bool send_prop(const prop_msg &msg) {
     if (!g_my_id) return false;
-    uint8_t body[sizeof(otp::prop_body) + otp::MAX_PROP_PATH + sizeof(otp::prop_attach)];
+    uint8_t body[sizeof(prop_request::body)];
     otp::prop_body prop = {};
     prop.id = msg.id;
     memcpy(prop.pos, msg.pos, sizeof prop.pos);
@@ -305,6 +339,18 @@ bool send_prop(const prop_msg &msg) {
     }
     memcpy(body, &prop, sizeof prop);
     memcpy(body + sizeof prop, msg.path, path_len);
+    if (!msg.id && (g_server_features & otp::FT_PROP_ACK)) {
+        for (auto &pending : g_prop_requests) {
+            if (pending.request) continue;
+            unsigned random;
+            if (rand_s(&random)) break;
+            pending = {random | 1, 0, 0, (int)len + 4, {}};
+            memcpy(pending.body, body, len);
+            memcpy(pending.body + len, &pending.request, 4);
+            prop_requests_poll(g_now);
+            return true;
+        }
+    }
     send_msg(otp::PROP_SET, body, (int)len);
     return true;
 }
@@ -1086,6 +1132,7 @@ void poll(double now) {
                 g_server_traffic_mode = g_server_remote_mode = -1;  // until this server's TRAFFIC_OWNER says otherwise
                 g_ghost_owned = false;                             // and its GHOST
                 g_server_state_hz = 0;
+                for (auto &pending : g_prop_requests) pending.request = 0;
                 g_log("[net] joined as player %u", header.player);
                 g_welcome_time = now;
                 g_next_acc_send = 0;  // announce accessories right away
@@ -1094,6 +1141,8 @@ void poll(double now) {
             if (body_len >= (int)sizeof(otp::welcome_body)) {
                 otp::welcome_body welcome;
                 memcpy(&welcome, body, sizeof welcome);
+                g_server_features = 0;
+                if (body_len >= (int)sizeof welcome + 4) memcpy(&g_server_features, body + sizeof welcome, 4);
                 if (welcome.state_hz >= 1 && welcome.state_hz <= otp::MAX_STATE_HZ) g_server_state_hz = welcome.state_hz;
             }
             break;
@@ -1221,6 +1270,7 @@ void poll(double now) {
             }
             break;
         case otp::PROP_LIST: on_prop_list(body, body_len); break;
+        case otp::PROP_ACK: on_prop_ack(body, body_len); break;
         case otp::SERVER_TEXT:
             if (body_len >= 1 && body[0] <= otp::MAX_SERVER_TEXT && body_len >= 1 + body[0]) {
                 char text[otp::MAX_SERVER_TEXT + 1];
@@ -1317,6 +1367,7 @@ void poll(double now) {
     if (!g_my_id) {
         if (now - g_last_join_sent >= join_interval()) send_join(now);
     } else {
+        prop_requests_poll(now);
         if (now >= g_next_acc_send) {
             g_next_acc_send = now + 5;
             send_accessories(0);

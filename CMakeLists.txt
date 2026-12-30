@@ -152,6 +152,10 @@ add_dependencies(opentruck_setup ot_rev)
 add_executable(net_selftest test/net_selftest.cpp src/core/net/net.cpp src/core/net/keyfile.cpp)
 target_link_libraries(net_selftest PRIVATE ws2_32 monocypher)
 
+# The same over a bad connection: test/loss_test.py runs it
+add_executable(loss_selftest test/loss_selftest.cpp src/core/net/net.cpp src/core/net/keyfile.cpp)
+target_link_libraries(loss_selftest PRIVATE ws2_32 monocypher)
+
 # Offline test of player key export and import: build\client\<Config>\identity_selftest.exe <empty scratch dir>
 add_executable(identity_selftest test/identity_selftest.cpp src/core/net/identity.cpp src/core/net/net.cpp src/core/net/keyfile.cpp)
 target_link_libraries(identity_selftest PRIVATE ws2_32 monocypher shell32)
