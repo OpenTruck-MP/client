@@ -41,6 +41,10 @@ int main() {
     cut.pop_back();
     check(!take(r, cut, 92) && !take(r, {}, 92) && r.value[RULE_FATIGUE] == -1, "a cut off message changes nothing");
     check(take(r, body({}), 93) && !r.any(), "an empty list ends them all");
+    check(!take(r, body({{RULE_ZONE_LIMIT, 60}}), 94) && r.value[RULE_ZONE_LIMIT] == 60 && !r.any(), "a zone's speed limit counts, but isn't news");
+    check(!take(r, body({{RULE_ZONE_LIMIT, 19}}), 95) && r.value[RULE_ZONE_LIMIT] == -1, "a wrong one is none");
+    take(r, body({{RULE_ZONE_LIMIT, 60}}), 96);
+    check(!r.tick(false, 0, 97) && r.value[RULE_ZONE_LIMIT] == -1, "and it ends with the visit");
     limit_notice n;
     check(!n.tick(-1, 200, 0) && !n.tick(0, 200, 5), "no notice without a limit");
     check(!n.tick(90, 80, 10) && !n.tick(90, 88, 20) && !n.tick(90, 88, 21) && n.tick(90, 88, 21.6), "at the limit for a moment: the notice");

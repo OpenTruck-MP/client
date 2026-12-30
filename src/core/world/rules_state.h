@@ -5,19 +5,21 @@
 #include "../../../shared/otp.h"
 
 struct rules_state {
-    static constexpr int COUNT = otp::RULE_TRAFFIC_DENSITY + 1, PLAYER = -1;  // PLAYER: up to the player
+    static constexpr int COUNT = otp::RULE_ZONE_LIMIT + 1, PLAYER = -1;  // PLAYER: up to the player
     static constexpr double KEEP = 20, FIRST = 7;  // seconds; the server repeats the list every 5
-    int value[COUNT] = {PLAYER, PLAYER, PLAYER, PLAYER, PLAYER, PLAYER};      // by otp::rule_id
+    int value[COUNT] = {PLAYER, PLAYER, PLAYER, PLAYER, PLAYER, PLAYER, PLAYER};      // by otp::rule_id
     double heard = 0;
     uint16_t id = 0;  // our player id, 0 = not joined
 
     static bool ok(int rule, int v) {
         if (rule == otp::RULE_SPEED_LIMIT) return v == 0 || (v >= 20 && v <= 200);
+        if (rule == otp::RULE_ZONE_LIMIT) return v >= 20 && v <= 200;
         return v <= (rule == otp::RULE_TRAFFIC_DENSITY ? 10 : 1);
     }
+    // The limit of a zone comes and goes while driving, so it isn't one of the server's rules here
     bool any() const {
-        for (int v : value)
-            if (v != PLAYER) return true;
+        for (int i = 0; i < otp::RULE_ZONE_LIMIT; i++)
+            if (value[i] != PLAYER) return true;
         return false;
     }
     bool clear() {  // true = something changed
@@ -28,14 +30,14 @@ struct rules_state {
     // RULES: the whole list. A broken one is ignored, a rule we don't know or with a bad value is skipped.
     bool take(const uint8_t *body, int len, double now) {
         if (len < 1 || len < 1 + body[0] * (int)sizeof(otp::rule_entry)) return false;
-        int next[COUNT] = {PLAYER, PLAYER, PLAYER, PLAYER, PLAYER, PLAYER};
+        int next[COUNT] = {PLAYER, PLAYER, PLAYER, PLAYER, PLAYER, PLAYER, PLAYER};
         for (int i = 0; i < body[0]; i++) {
             otp::rule_entry entry;
             memcpy(&entry, body + 1 + i * sizeof entry, sizeof entry);
             if (entry.id >= 1 && entry.id < COUNT && ok(entry.id, entry.value)) next[entry.id] = entry.value;
         }
         heard = now;
-        bool changed = memcmp(next, value, sizeof value) != 0;
+        bool changed = memcmp(next, value, sizeof(int) * otp::RULE_ZONE_LIMIT) != 0;
         memcpy(value, next, sizeof value);
         return changed;
     }

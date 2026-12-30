@@ -6,6 +6,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <initializer_list>
 
 #include "../core_internal.h"
 #include "../net/chat.h"
@@ -44,7 +45,7 @@ constexpr float FUEL_STEP = 0.02f;  // driving takes far less than this per fram
 
 static rules_state g_rules;
 static limit_notice g_limit_notice;
-static int g_zone_limit;  // where the truck is (docs/04 "Host zones"), 0 = none
+static int g_zone_limit;  // of the host's zones where the truck is (docs/04 "Host zones"), 0 = none
 static double g_now;
 static ULONGLONG g_next_hold;
 static void *g_capped_slot;       // the player's slot whose cap we changed
@@ -136,7 +137,9 @@ static void hold_fuel(bool on) {  // every frame. Filling up counts, using it up
 // The lowest of the server's limit and the zone's. A zone also counts when the server says "no limiter"
 static int speed_limit() {
     int rule = g_rules.value[otp::RULE_SPEED_LIMIT];
-    return g_zone_limit && (rule <= 0 || g_zone_limit < rule) ? g_zone_limit : rule;
+    for (int zone : {g_zone_limit, g_rules.value[otp::RULE_ZONE_LIMIT]})  // the host's zones, a plugin's
+        if (zone > 0 && (rule <= 0 || zone < rule)) rule = zone;
+    return rule;
 }
 static void apply() {
     int limit = speed_limit();
