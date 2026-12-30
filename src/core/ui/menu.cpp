@@ -1012,7 +1012,7 @@ static void page_settings(const menu_snapshot &snap) {
             ui_post_command("config refresh");
         }
         hint("Sends your opentruck and ATS log to the opentruck server about every five minutes so problems can be looked "
-             "at. Names and paths are removed.");
+             "at. Your Windows user name and PC name are taken out. Your player name and key ID go with it.");
         char status[200];
         logsend::live_status(status, sizeof status);
         label(fonts.regular, 14, ui_col::MUTED, "Live upload: %s", status);

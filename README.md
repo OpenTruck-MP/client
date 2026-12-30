@@ -42,7 +42,7 @@ The mod uses fixed addresses in the game, so every game update needs a new table
 
 ## What it sends
 
-**Log uploads are on by default.** While you play, the mod sends its log and the game's log to the opentruck site, at most every five minutes. Your Windows user name, PC name and player key are taken out first. This also happens with a build you made yourself.
+**Log uploads are on by default.** While you play, the mod sends its log and the game's log to the opentruck site, at most every five minutes. Your Windows user name and PC name are taken out first. Your player name and your player key's ID go with it, the secret part of the key never does. The log also has chat you could see and some positions on the map. This also happens with a build you made yourself.
 
 To turn it off: F2 -> Settings -> Upload logs, or `upload_logs = 0` in `config.ini`.
 
