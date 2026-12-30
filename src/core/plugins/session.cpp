@@ -1,7 +1,7 @@
 // Client plugins for the joined server (Plugins-Plan.md "Join flow"):
 //   1. PLUGIN_MANIFEST lists the server's client plugins (id, name, version, permissions, sha256, size).
-//   2. Consent: "This server uses these plugins. Join?" (hud.cpp). Accepting is remembered per server and per set of
-//      ids + permissions (%LOCALAPPDATA%\opentruck\plugins\consent.txt), so a new version doesn't ask again but a new
+//   2. Consent: "This server uses these plugins. Join?" (hud.cpp). Accepting is remembered per server (by its key, or by
+//      its address with the old login) and per set of ids + permissions (%LOCALAPPDATA%\opentruck\plugins\consent.txt), so a new version doesn't ask again but a new
 //      plugin or permission does. Declining leaves the server.
 //   3. Bundles missing from plugins\cache\<sha256>.otb are pulled with PLUGIN_GET (chunks, resent until complete) and checked
 //      against the manifest's sha256.
@@ -65,19 +65,21 @@ bool g_ghost_known;
 std::string dir_path(const char *sub) { return std::string(g_host->data_dir) + "plugins" + (sub[0] ? "\\" : "") + sub; }
 std::string cache_path(const std::string &hex) { return dir_path("cache") + "\\" + hex + ".otb"; }
 
-uint32_t consent_key() {  // ids + permissions, in manifest order
-    uint32_t hash = otp::FNV1A_BASIS;
-    for (auto &e : g_offer) {
-        hash = otp::fnv1a(e.id.c_str(), e.id.size() + 1, hash);  // with the NUL, so "ab"+"c" != "a"+"bc"
-        hash = otp::fnv1a(&e.perms, sizeof e.perms, hash);
-    }
-    return hash;
+// Ids + permissions, in manifest order. SHA-256, because a server could look for plugins with the same short hash.
+std::string consent_key() {
+    std::string text;
+    for (auto &e : g_offer) text += e.id + '\0' + (char)e.perms + (char)(e.perms >> 8);
+    uint8_t sha[32];
+    char out[65];
+    otupd::sha256((const uint8_t *)text.data(), text.size(), sha);
+    hex::encode(sha, 32, out);
+    return out;
 }
-std::string consent_line() {
-    char key[9];
-    snprintf(key, sizeof key, "%08x", consent_key());
-    return g_server + " " + key;
+std::string consent_who() {  // another server at the same address has another key, so it has to ask
+    char id[33];
+    return net::secure_with(id) ? "key:" + std::string(id) : g_server;
 }
+std::string consent_line() { return consent_who() + " " + consent_key(); }
 bool consent_remembered() {
     FILE *in = fopen(dir_path("consent.txt").c_str(), "rb");
     if (!in) return false;
@@ -95,10 +97,10 @@ void consent_write(bool add) {  // add: remember this server + key; else forget 
     std::vector<std::string> keep;
     FILE *in = fopen(dir_path("consent.txt").c_str(), "rb");
     char line[256];
-    std::string prefix = g_server + " ";
+    std::string prefix = consent_who() + " ", by_address = g_server + " ";
     while (in && fgets(line, sizeof line, in)) {
         line[strcspn(line, "\r\n")] = 0;
-        if (line[0] && strncmp(line, prefix.c_str(), prefix.size())) keep.push_back(line);
+        if (line[0] && strncmp(line, prefix.c_str(), prefix.size()) && strncmp(line, by_address.c_str(), by_address.size())) keep.push_back(line);
     }
     if (in) fclose(in);
     if (add) keep.push_back(consent_line());
@@ -260,7 +262,7 @@ void on_manifest(const uint8_t *body, int body_len) {
         offer.push_back(e);
     }
     g_offer_hash = hash;
-    uint32_t old_key = g_offer.empty() ? 0 : consent_key();
+    std::string old_key = g_offer.empty() ? "" : consent_key();
     bool was_accepted = g_stage == ST_FETCH || g_stage == ST_RUN || g_stage == ST_FAILED;
     g_offer = offer;
     g_downloads.clear();
