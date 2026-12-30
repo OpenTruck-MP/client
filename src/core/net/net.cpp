@@ -1,7 +1,7 @@
 // OTP v1 client. Every call runs on the game thread and never blocks: the socket is non-blocking, and a hostname is resolved
 // with the OS's asynchronous GetAddrInfoExW (an event, no callback: no code of ours runs on another thread, which matters
 // because the core DLL can be unloaded by a hot reload at any time).
-#define _CRT_RAND_S  // rand_s for the player key seed
+#define _CRT_RAND_S  // rand_s for the player key seed and the session nonce
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -782,9 +782,12 @@ bool connect(const char *host, uint16_t port, const char *name, uint32_t nonce, 
     g_session.port = port;
     snprintf(g_session.name, sizeof g_session.name, "%s", name);
     if (!nonce) {
-        LARGE_INTEGER counter;
-        QueryPerformanceCounter(&counter);
-        nonce = otp::fnv1a(&counter, sizeof counter, GetCurrentProcessId() * 2654435761u) | 1;
+        unsigned random;
+        if (rand_s(&random)) {
+            g_log("[net] no random source");
+            return false;
+        }
+        nonce = random | 1;
     }
     g_session.nonce = nonce;
     g_my_id = 0;
