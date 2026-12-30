@@ -162,6 +162,7 @@ struct job_msg {
 struct job_handlers {
     void (*post)(const job_msg &msg);
     void (*remove)(uint32_t id);  // 0 = all
+    void (*list)(const uint32_t *ids, int count);  // all there are (JOB_LIST)
 };
 void set_job_handlers(const job_handlers *handlers);  // nullptr = none (core unload)
 

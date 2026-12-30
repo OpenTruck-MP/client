@@ -1502,6 +1502,16 @@ void poll(double now) {
             if (g_my_id && g_chat_handler) g_chat_handler(header.type, header.player, body, body_len);
             break;
         case otp::JOB_POST: on_job_post(body, body_len); break;
+        case otp::JOB_LIST: {
+            uint16_t count;
+            uint32_t ids[otp::MAX_JOB_LIST];
+            if (body_len < 2 || !g_job_handlers.list) break;
+            memcpy(&count, body, 2);
+            if (count > otp::MAX_JOB_LIST || body_len < 2 + 4 * count) break;
+            memcpy(ids, body + 2, 4 * (size_t)count);
+            g_job_handlers.list(ids, count);
+            break;
+        }
         case otp::JOB_REMOVE:
             if (body_len >= 4 && g_job_handlers.remove) {
                 uint32_t id;

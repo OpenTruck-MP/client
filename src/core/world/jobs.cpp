@@ -4,6 +4,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
+#include <algorithm>
 
 #include "jobs.h"
 #include "../game.h"
@@ -788,6 +789,19 @@ static void on_job_remove(uint32_t id) {
             job = {};
         }
 }
+static void on_job_list(const uint32_t *ids, int count) {
+    static uint32_t s_missing[64];  // in the list before
+    uint32_t missing[64];
+    int missing_count = 0;
+    for (auto &job : g_server_jobs) {
+        if (!job.used || std::find(ids, ids + count, job.msg.id) != ids + count) continue;
+        uint32_t id = job.msg.id;
+        if (std::find(s_missing, s_missing + 64, id) != s_missing + 64) on_job_remove(id);
+        else if (missing_count < 64) missing[missing_count++] = id;
+    }
+    memset(s_missing, 0, sizeof s_missing);
+    memcpy(s_missing, missing, missing_count * sizeof missing[0]);
+}
 static void cmd_server_jobs() {
     int count = 0;
     for (auto &job : g_server_jobs)
@@ -802,7 +816,7 @@ static void cmd_server_jobs() {
 
 void jobs_init(const ot_host *host) {
     g_host = host;
-    static const net::job_handlers handlers = {on_job_post, on_job_remove};
+    static const net::job_handlers handlers = {on_job_post, on_job_remove, on_job_list};
     net::set_job_handlers(&handlers);
 }
 
