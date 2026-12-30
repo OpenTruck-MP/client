@@ -239,6 +239,23 @@ bool sign_text(const char *text, uint8_t public_key[32], uint8_t signature[64]) 
     return true;
 }
 
+static otp::recovery_set_body g_recovery;
+static bool g_have_recovery;
+static uint8_t g_recovery_state;
+static int g_recovery_tries;  // since we joined
+static double g_recovery_sent;
+bool my_public_key(uint8_t out[32]) {
+    if (g_have_key) memcpy(out, g_public_key, 32);
+    return g_have_key;
+}
+void set_recovery(const otp::recovery_set_body *said) {
+    g_have_recovery = said != nullptr;
+    if (said) g_recovery = *said;
+    g_recovery_state = 0;
+    g_recovery_tries = 0;
+}
+uint8_t recovery_state() { return g_my_id ? g_recovery_state : 0; }
+
 static void send_plain(const uint8_t *packet, int len) {
     if (g_socket == INVALID_SOCKET) return;
     sendto(g_socket, (const char *)packet, len, 0, (const sockaddr *)&g_server_addr, sizeof g_server_addr);
@@ -796,6 +813,33 @@ static void send_join(double now) {
     }
     send_msg(otp::JOIN, body, len);
 }
+void rejoin() {
+    if (g_socket == INVALID_SOCKET) return;
+    if (g_my_id) send_msg(otp::LEAVE);
+    g_join_tries = 0;
+    join_from_start();
+    clear_remotes("rejoin");
+}
+static void recovery_poll(double now) {
+    if (!g_have_recovery || g_recovery_state || g_recovery_tries >= 5 || !(g_server_features & otp::FT_RECOVERY) || !secure_session::sealed()) return;
+    if (g_recovery_tries && now - g_recovery_sent < 2) return;
+    g_recovery_tries++;
+    g_recovery_sent = now;
+    send_msg(otp::RECOVERY_SET, &g_recovery, sizeof g_recovery);
+}
+static void on_recovery_state(uint8_t state) {
+    if (g_recovery_state == state) return;
+    g_recovery_state = state;
+    g_log("[net] recovery key: %s", state == otp::RS_OK      ? "this server knows it"
+                                    : state == otp::RS_OTHER ? "this server has another one for you"
+                                    : state == otp::RS_MOVED ? "your account belongs to this player key now"
+                                    : state == otp::RS_HOST  ? "the host has to give you your account back"
+                                                             : "this server had a newer one, or the clock of this PC is wrong");
+    if (state != otp::RS_MOVED) return;
+    g_join_tries = 0;  // the server let us go already, we come back as the account
+    join_from_start();
+    clear_remotes("rejoin");
+}
 // 1 s for the first 5 tries, then 2, 4, 8 s: a dead or restarting server isn't flooded, a live one answers the first.
 static double join_interval() { return g_join_tries < 5 ? 1.0 : g_join_tries < 8 ? 2.0 : g_join_tries < 11 ? 4.0 : 8.0; }
 // Fit as many entries as possible into each part (entries are < 224 bytes, so every part takes at least one).
@@ -1238,6 +1282,8 @@ void poll(double now) {
                 char id[33];
                 g_log("[net] joined as player %u (%s%s)", header.player, secure_with(id) ? "secure login, server key " : "old login", id);
                 g_welcome_time = now;
+                g_recovery_state = 0;
+                g_recovery_tries = 0;
                 g_next_acc_send = 0;  // announce accessories right away
             }
             g_my_id = header.player;
@@ -1461,6 +1507,9 @@ void poll(double now) {
                 }
             }
             break;
+        case otp::RECOVERY_STATE:
+            if (g_my_id && body_len >= 1) on_recovery_state(body[0]);
+            break;
         case otp::CLIENT_UPDATE:
             if (g_my_id && g_update_handler) {  // only from the server we joined
                 char build[otp::MAX_BUILD_ID + 1] = {};
@@ -1476,6 +1525,7 @@ void poll(double now) {
         if (now - g_last_join_sent >= join_interval()) send_join(now);
     } else {
         prop_requests_poll(now);
+        recovery_poll(now);
         if (now >= g_next_acc_send) {
             g_next_acc_send = now + 5;
             send_accessories(0);

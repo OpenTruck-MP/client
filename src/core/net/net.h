@@ -204,6 +204,11 @@ bool load_identity(const char *path);
 enum identity_note { IN_NONE, IN_NEW, IN_PROTECTED /* was a plain file until now */, IN_LOCKED, IN_DAMAGED };
 identity_note last_identity_note();  // how the last load_identity went
 bool my_key_id(char out[17]);
+bool my_public_key(uint8_t out[32]);
+// Goes to every server we join from now on (recovery.h). null = none. recovery_state: this server's answer, 0 = none yet.
+void set_recovery(const otp::recovery_set_body *said);
+uint8_t recovery_state();
+void rejoin();  // log in again, with the player key we have now
 // Signs text with the player key. Every use needs its own prefix, never one a server can pick (otp.h AUTH_DOMAIN).
 bool sign_text(const char *text, uint8_t public_key[32], uint8_t signature[64]);
 bool sample(uint16_t id, double now, pose *out);

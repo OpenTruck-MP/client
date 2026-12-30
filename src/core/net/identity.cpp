@@ -15,6 +15,7 @@
 #include "identity.h"
 #include "keyfile.h"
 #include "net.h"
+#include "recovery_key.h"
 #include "secure_session.h"
 #include "shared/hex.h"
 
@@ -74,6 +75,7 @@ void init(const ot_host *host) {
     snprintf(path, sizeof path, "%sknown_servers.txt", g_host->data_dir);
     secure_session::load_known(path);
     protect_kept_keys();
+    recovery_key::init(host);
     switch (net::last_identity_note()) {
     case net::IN_PROTECTED:
         set_status(false, "Your key now only works on this Windows account. Export it once, in case you reinstall Windows");
@@ -104,8 +106,49 @@ bool export_key(const char *folder) {
     return ok;
 }
 
+// `seed` is our key from now on (it gets wiped). The one we had is kept next to it.
+static bool replace_key(uint8_t seed[32], char old_id[17], char new_id[17]) {
+    char path[300];
+    wchar_t file[300];
+    old_id[0] = new_id[0] = 0;
+    key_path(path, sizeof path);
+    bool ok = key_file(file, 300);
+    if (ok && GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES) {  // never lose the key we had
+        char kept[340];
+        if (net::my_key_id(old_id)) {
+            snprintf(kept, sizeof kept, "%sidentity-%s.key", g_host->data_dir, old_id);
+            ok = CopyFileA(path, kept, FALSE) != 0;
+        } else {  // Windows can't open it now, maybe it can later
+            int n = 1;
+            do snprintf(kept, sizeof kept, "%sidentity-unread-%d.key", g_host->data_dir, n);
+            while (!(ok = CopyFileA(path, kept, TRUE) != 0) && GetLastError() == ERROR_FILE_EXISTS && ++n < 100);
+        }
+    }
+    ok = ok && keyfile::write(file, seed);
+    SecureZeroMemory(seed, 32);
+    if (!ok) {
+        set_status(true, "Can't replace the player key, nothing changed");
+        return false;
+    }
+    ok = net::load_identity(path) && net::my_key_id(new_id);
+    recovery_key::reload();
+    if (!ok) set_status(true, "The new key didn't load, restart the game");
+    return ok;
+}
+bool new_key() {
+    uint8_t seed[32];
+    char old_id[17], new_id[17];
+    for (int i = 0; i < 32; i += 4) {
+        unsigned random;
+        if (rand_s(&random)) return false;
+        memcpy(seed + i, &random, 4);
+    }
+    if (!replace_key(seed, old_id, new_id)) return false;
+    set_status(false, "%s", "");
+    return true;
+}
 bool import_key(const char *given) {
-    char path[300], old_id[17] = "", new_id[17] = "";
+    char path[300], old_id[17], new_id[17];
     while (*given == ' ' || *given == '"') given++;
     size_t len = strlen(given);
     while (len && (given[len - 1] == ' ' || given[len - 1] == '"')) len--;
@@ -124,29 +167,7 @@ bool import_key(const char *given) {
                                                   : "That file has no player key in it");
         return false;
     }
-    key_path(path, sizeof path);
-    bool ok = key_file(file, 300);
-    if (ok && GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES) {  // never lose the key we had
-        char kept[340];
-        if (net::my_key_id(old_id)) {
-            snprintf(kept, sizeof kept, "%sidentity-%s.key", g_host->data_dir, old_id);
-            ok = CopyFileA(path, kept, FALSE) != 0;
-        } else {  // Windows can't open it now, maybe it can later
-            int n = 1;
-            do snprintf(kept, sizeof kept, "%sidentity-unread-%d.key", g_host->data_dir, n);
-            while (!(ok = CopyFileA(path, kept, TRUE) != 0) && GetLastError() == ERROR_FILE_EXISTS && ++n < 100);
-        }
-    }
-    ok = ok && keyfile::write(file, seed);
-    SecureZeroMemory(seed, sizeof seed);
-    if (!ok) {
-        set_status(true, "Can't replace the player key, nothing changed");
-        return false;
-    }
-    if (!net::load_identity(path) || !net::my_key_id(new_id)) {
-        set_status(true, "The new key didn't load, restart the game");
-        return false;
-    }
+    if (!replace_key(seed, old_id, new_id)) return false;
     if (!strcmp(old_id, new_id)) {
         set_status(false, "That's the key you already use");
     } else {
@@ -205,7 +226,8 @@ void command(const char *args) {
     if (!strcmp(args, "export")) export_key();
     else if (!strncmp(args, "import ", 7)) import_key(args + 7);
     else if (!strcmp(args, "link")) link_account();
-    else if (*args) g_host->log("[key] usage: key | key export | key import <file> | key link");
+    else if (!strncmp(args, "recovery", 8)) recovery_key::command(args + 8);
+    else if (*args) g_host->log("[key] usage: key | key export | key import <file> | key link | key recovery");
     else g_host->log("[key] player key %s", net::my_key_id(key_id) ? key_id : "none");
 }
 

@@ -19,6 +19,7 @@
 #include "../net/update.h"
 #include "../net/logsend.h"
 #include "../net/identity.h"
+#include "../net/recovery_key.h"
 #include "shared/otp.h"
 #include "shared/games.h"
 
@@ -38,6 +39,7 @@ struct menu_snapshot {
     uint16_t port;
     char name[otp::MAX_NAME + 1];
     bool untrusted;               // stopped: not the server we know
+    uint8_t recovery_state;       // otp::RS_*, what the server says about our recovery code
     uint64_t tick;                // GetTickCount64 at publish: stale = no game frames (main menu)
 };
 static ui_shared<menu_snapshot> g_menu_snapshot;
@@ -72,6 +74,7 @@ void menu_frame(const ot_state *s) {
         snprintf(snap.name, sizeof snap.name, "%s", session.name);
     }
     snap.untrusted = net::untrusted();
+    snap.recovery_state = net::recovery_state();
     snap.tick = GetTickCount64();
     g_menu_snapshot.publish(snap);
 }
@@ -764,6 +767,46 @@ static void settings_end() {
 }
 static void hint(const char *text) { label(ui_font().regular, 14, ui_col::DIM, "%s", text); }
 
+static void settings_recovery(uint8_t server_says) {
+    const ui_fonts &fonts = ui_font();
+    static char typed[80];
+    static bool sure_new, sure_use;
+    recovery_key::info info;
+    recovery_key::status(&info);
+    settings_begin(ui_icon::CHECK, "Recovery code");
+    if (info.code[0]) {
+        label(fonts.semibold, 20, ui_col::TEXT, "%s", info.code);
+        hint("Write it on paper and keep it safe. Whoever has it can take your roles and money on every server, and I can't show it again.");
+        if (button("I wrote it down", scaled_vec(160, 0))) ui_post_command("key recovery hide");
+    } else {
+        if (info.have) label(fonts.regular, 15, ui_col::TEXT, "You have one since %s.", info.since);
+        hint("Gets your roles and money back if your player key is lost or stolen. Each server learns about it when you join.");
+        if (button(!info.have ? "Make a code" : sure_new ? "Yes, make a new one" : "Make a new one", scaled_vec(180, 0), info.have ? BUTTON_GHOST : BUTTON_ACCENT)) {
+            if (!info.have || sure_new) ui_post_command("key recovery make");
+            sure_new = info.have && !sure_new;
+        }
+        if (sure_new) hint("Servers that know your old code keep it. Their hosts have to forget it first, so only do this if you lost your code.");
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - scaled(130));
+        if (ImGui::InputTextWithHint("##recovery", "Your recovery code", typed, sizeof typed)) sure_use = false;
+        ImGui::SameLine();
+        if (button(sure_use ? "Yes, use it" : "Use it", scaled_vec(110, 0), sure_use ? BUTTON_DANGER : BUTTON_GHOST, typed[0] != 0)) {
+            if (sure_use) {
+                recovery_key::type(typed);
+                SecureZeroMemory(typed, sizeof typed);
+                ui_post_command("key recovery use");
+            }
+            sure_use = !sure_use;
+        }
+        if (sure_use) hint("Your old player key stops working on every server you join from now on. Only do this if it's lost or stolen.");
+    }
+    const char *says = server_says == otp::RS_OTHER  ? "This server knows another recovery code for you. If that wasn't you, tell the host, your key may be stolen."
+                       : server_says == otp::RS_HOST ? "This server's host has to give you your old account back. Ask them."
+                       : server_says == otp::RS_TIME ? "This server didn't take your recovery code. Check the clock of your PC and use the code again."
+                                                     : nullptr;
+    if (says) label(fonts.regular, 15, ui_col::BAD, "%s", says);
+    if (info.text[0]) label(fonts.regular, 15, info.failed ? ui_col::BAD : ui_col::GOOD, "%s", info.text);
+    settings_end();
+}
 static void page_settings(const menu_snapshot &snap) {
     const ui_fonts &fonts = ui_font();
     page_header("Settings", "Saved to config.ini right away.");
@@ -816,6 +859,7 @@ static void page_settings(const menu_snapshot &snap) {
         if (key.text[0]) label(fonts.regular, 15, key.failed ? ui_col::BAD : ui_col::GOOD, "%s", key.text);
     }
     settings_end();
+    settings_recovery(snap.recovery_state);
 
     settings_begin(ui_icon::WIFI, "Connection");
     if (ImGui::Checkbox("Rejoin my last server when I load a profile", &g_autoconnect)) {

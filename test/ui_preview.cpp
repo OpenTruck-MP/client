@@ -20,6 +20,7 @@
 #include "../src/core/ui/menu.h"
 #include "../src/core/net/net.h"
 #include "../src/core/net/identity.h"
+#include "../src/core/net/recovery_key.h"
 #include "../src/core/net/chat.h"
 #include "../src/core/ui/chat_ui.h"
 #include "shared/otp.h"
@@ -50,6 +51,10 @@ bool untrusted() { return !g_connected && getenv("OT_PREVIEW_UNTRUSTED"); }
 bool load_identity(const char *) { return true; }
 identity_note last_identity_note() { return IN_NONE; }
 bool sign_text(const char *, uint8_t *, uint8_t *) { return true; }
+bool my_public_key(uint8_t out[32]) { return memset(out, 7, 32) != nullptr; }
+void set_recovery(const otp::recovery_set_body *) {}
+uint8_t recovery_state() { return getenv("OT_PREVIEW_RECOVERY") ? (uint8_t)atoi(getenv("OT_PREVIEW_RECOVERY")) : 0; }
+void rejoin() {}
 bool my_key_id(char out[17]) {
     strcpy(out, "0123456789abcdef");
     return true;
@@ -177,6 +182,7 @@ int main(int argc, char **argv) {
     ui_init(&host);
     identity::init(&host);
     identity::link_account(false);
+    if (getenv("OT_PREVIEW_CODE")) recovery_key::make();
     chat::init(&host);
     chat_ui_init();
     const uint32_t D = otp::NAME_RGB_DEFAULT;
