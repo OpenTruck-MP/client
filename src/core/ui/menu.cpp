@@ -795,7 +795,7 @@ static void page_settings(const menu_snapshot &snap) {
         }
         hint("Adds this key to your account on client.opentruck.xyz. You don't need one to play.");
         if (button("Export key", scaled_vec(130, 0), BUTTON_GHOST, key.key_id[0] != 0)) ui_post_command("key export");
-        hint("Saves it to your Documents folder, to use on another PC. Don't give that file to anyone, they could play as you.");
+        hint("Saves it to your Documents folder. You need that file on another PC and after reinstalling Windows. Don't give it to anyone, they could play as you.");
         static char file[240];
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - scaled(130));
         ImGui::InputTextWithHint("##keyfile", "Path of an exported key file", file, sizeof file);

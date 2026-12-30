@@ -47,6 +47,7 @@ const char *remote_name(uint16_t id) {
 }
 bool removed(removal *) { return false; }
 bool load_identity(const char *) { return true; }
+identity_note last_identity_note() { return IN_NONE; }
 bool sign_text(const char *, uint8_t *, uint8_t *) { return true; }
 bool my_key_id(char out[17]) {
     strcpy(out, "0123456789abcdef");

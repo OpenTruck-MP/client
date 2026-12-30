@@ -8,10 +8,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <string>
 
 #include "monocypher.h"
 
 #include "identity.h"
+#include "keyfile.h"
 #include "net.h"
 #include "shared/hex.h"
 
@@ -41,25 +43,26 @@ void status(key_status *out) {
     ReleaseSRWLockShared(&g_lock);
 }
 static void key_path(char *out, size_t size) { snprintf(out, size, "%sidentity.key", g_host->data_dir); }
-static bool widen(const char *text, wchar_t *out, int size) {
-    return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, out, size) > 0;
+static bool key_file(wchar_t *out, int size) {
+    char path[300];
+    key_path(path, sizeof path);
+    return keyfile::widen_path(path, out, size);
 }
-static bool read_seed(FILE *in, uint8_t seed[32]) {
-    char text[80] = {};
-    if (!in) return false;
-    bool ok = fgets(text, sizeof text, in) != nullptr;
-    fclose(in);
-    text[strcspn(text, "\r\n")] = 0;
-    ok = ok && strlen(text) == 64 && hex::decode_strict(text, 32, seed);
-    SecureZeroMemory(text, sizeof text);
-    return ok;
-}
-static bool write_seed(FILE *out, const uint8_t seed[32]) {
-    if (!out) return false;
-    for (int i = 0; i < 32; i++) fprintf(out, "%02x", seed[i]);
-    fprintf(out, "\n# opentruck player key: proves who you are to servers (roles, bans). Keep it private; don't share it.\n");
-    bool ok = !ferror(out);
-    return fclose(out) == 0 && ok;
+// Keys that import_key kept were plain files too.
+static void protect_kept_keys() {
+    wchar_t dir[300], path[600];
+    if (!keyfile::widen_path(g_host->data_dir, dir, 300)) return;
+    WIN32_FIND_DATAW found;
+    HANDLE search = FindFirstFileW((std::wstring(dir) + L"identity-*.key").c_str(), &found);
+    if (search == INVALID_HANDLE_VALUE) return;
+    do {
+        uint8_t seed[32];
+        bool plain;
+        swprintf(path, 600, L"%s%s", dir, found.cFileName);
+        if (keyfile::read(path, seed, &plain) == keyfile::OK && plain) keyfile::write(path, seed);
+        SecureZeroMemory(seed, sizeof seed);
+    } while (FindNextFileW(search, &found));
+    FindClose(search);
 }
 
 void init(const ot_host *host) {
@@ -67,22 +70,30 @@ void init(const ot_host *host) {
     char path[300];
     key_path(path, sizeof path);
     net::load_identity(path);
-    set_status(false, "%s", "");
+    protect_kept_keys();
+    switch (net::last_identity_note()) {
+    case net::IN_PROTECTED:
+        set_status(false, "Your key now only works on this Windows account. Export it once, in case you reinstall Windows");
+        break;
+    case net::IN_LOCKED: set_status(true, "Windows can't open your player key. Import the key you exported"); break;
+    case net::IN_DAMAGED: set_status(true, "Your player key is damaged. Import the key you exported"); break;
+    default: set_status(false, "%s", ""); break;
+    }
 }
 
 bool export_key(const char *folder) {
-    char path[300], key_id[17];
-    key_path(path, sizeof path);
+    char key_id[17];
+    wchar_t path[300];
     uint8_t seed[32];
-    if (!net::my_key_id(key_id) || !read_seed(fopen(path, "r"), seed)) {
+    if (!net::my_key_id(key_id) || !key_file(path, 300) || keyfile::read(path, seed) != keyfile::OK) {
         set_status(true, "No player key to export");
         return false;
     }
     wchar_t dir[MAX_PATH], file[MAX_PATH + 48];
-    bool ok = folder ? widen(folder, dir, MAX_PATH) : SHGetFolderPathW(nullptr, CSIDL_PERSONAL, nullptr, SHGFP_TYPE_CURRENT, dir) == S_OK;
+    bool ok = folder ? keyfile::widen(folder, dir, MAX_PATH) : SHGetFolderPathW(nullptr, CSIDL_PERSONAL, nullptr, SHGFP_TYPE_CURRENT, dir) == S_OK;
     if (ok) {
         swprintf(file, sizeof file / sizeof file[0], L"%s\\opentruck-key-%hs.txt", dir, key_id);
-        ok = write_seed(_wfopen(file, L"w"), seed);
+        ok = keyfile::write_plain(_wfopen(file, L"w"), seed);
     }
     SecureZeroMemory(seed, sizeof seed);
     if (ok) set_status(false, "Saved as opentruck-key-%s.txt in your Documents folder", key_id);
@@ -103,27 +114,29 @@ bool import_key(const char *given) {
     }
     memcpy(path, given, len);
     path[len] = 0;
-    FILE *in = widen(path, file, 300) ? _wfopen(file, L"r") : nullptr;
-    if (!in) {
-        set_status(true, "Can't open that file");
-        return false;
-    }
-    if (!read_seed(in, seed)) {
-        set_status(true, "That file has no player key in it");
+    keyfile::result got = keyfile::widen(path, file, 300) ? keyfile::read(file, seed) : keyfile::MISSING;
+    if (got != keyfile::OK) {
+        set_status(true, got == keyfile::MISSING  ? "Can't open that file"
+                         : got == keyfile::LOCKED ? "That key only works on the Windows account it was made on"
+                                                  : "That file has no player key in it");
         return false;
     }
     key_path(path, sizeof path);
-    char tmp[310], kept[340];
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    bool ok = write_seed(fopen(tmp, "w"), seed);
-    SecureZeroMemory(seed, sizeof seed);
-    if (ok && net::my_key_id(old_id)) {  // never lose the key we had
-        snprintf(kept, sizeof kept, "%sidentity-%s.key", g_host->data_dir, old_id);
-        ok = CopyFileA(path, kept, FALSE) != 0;
+    bool ok = key_file(file, 300);
+    if (ok && GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES) {  // never lose the key we had
+        char kept[340];
+        if (net::my_key_id(old_id)) {
+            snprintf(kept, sizeof kept, "%sidentity-%s.key", g_host->data_dir, old_id);
+            ok = CopyFileA(path, kept, FALSE) != 0;
+        } else {  // Windows can't open it now, maybe it can later
+            int n = 1;
+            do snprintf(kept, sizeof kept, "%sidentity-unread-%d.key", g_host->data_dir, n);
+            while (!(ok = CopyFileA(path, kept, TRUE) != 0) && GetLastError() == ERROR_FILE_EXISTS && ++n < 100);
+        }
     }
-    ok = ok && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING);
+    ok = ok && keyfile::write(file, seed);
+    SecureZeroMemory(seed, sizeof seed);
     if (!ok) {
-        DeleteFileA(tmp);
         set_status(true, "Can't replace the player key, nothing changed");
         return false;
     }

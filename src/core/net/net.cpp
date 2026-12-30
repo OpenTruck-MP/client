@@ -17,6 +17,7 @@
 #include "shared/hex.h"
 #include "shared/otvalid.h"
 #include "../quat.h"
+#include "keyfile.h"
 #include "monocypher.h"
 
 namespace net {
@@ -172,19 +173,26 @@ static void key_id_hex(const uint8_t public_key[otp::AUTH_KEY_SIZE], char out[17
     hex::encode(hash, 8, out);
 }
 
+static identity_note g_identity_note;
+identity_note last_identity_note() { return g_identity_note; }
 bool load_identity(const char *path) {
     uint8_t seed[32];
-    bool fresh = false;
-    if (FILE *in = fopen(path, "r")) {
-        char key_text[80] = {};
-        bool ok = fgets(key_text, sizeof key_text, in) != nullptr;
-        fclose(in);
-        ok = ok && hex::decode(key_text, 32, seed);
-        if (!ok) {
-            g_log("[net] %s is damaged; not using a player key (delete it to make a new one)", path);
-            return false;
-        }
-    } else {
+    wchar_t file[300];
+    bool plain = false;
+    g_have_key = false;
+    g_identity_note = IN_DAMAGED;
+    if (!keyfile::widen_path(path, file, 300)) return false;
+    keyfile::result got = keyfile::read(file, seed, &plain);
+    if (got == keyfile::LOCKED) {
+        g_identity_note = IN_LOCKED;
+        g_log("[net] Windows can't open %s; not using a player key (import an exported one, or delete it to make a new one)", path);
+        return false;
+    }
+    if (got == keyfile::DAMAGED) {
+        g_log("[net] %s is damaged; not using a player key (delete it to make a new one)", path);
+        return false;
+    }
+    if (got == keyfile::MISSING) {
         for (int i = 0; i < 32; i += 4) {
             unsigned random;
             if (rand_s(&random)) {
@@ -193,29 +201,26 @@ bool load_identity(const char *path) {
             }
             memcpy(seed + i, &random, 4);
         }
-        char tmp[300];
-        snprintf(tmp, sizeof tmp, "%s.tmp", path);
-        FILE *out = fopen(tmp, "w");
-        if (!out) {
-            g_log("[net] can't write %s", tmp);
-            return false;
+    }
+    g_identity_note = got == keyfile::MISSING ? IN_NEW : IN_NONE;
+    if (got == keyfile::MISSING || plain) {
+        if (keyfile::write(file, seed)) {
+            if (plain) g_identity_note = IN_PROTECTED;
+        } else {
+            g_log("[net] Windows can't protect the player key (%lu), it stays a plain file", GetLastError());
+            if (!plain && !keyfile::write_plain(_wfopen(file, L"wx"), seed)) {
+                g_log("[net] can't write %s", path);
+                crypto_wipe(seed, sizeof seed);
+                g_identity_note = IN_DAMAGED;
+                return false;
+            }
         }
-        for (int i = 0; i < 32; i++) fprintf(out, "%02x", seed[i]);
-        fprintf(out, "\n# opentruck player key: proves who you are to servers (roles, bans). Keep it private; don't share it.\n");
-        bool ok = !ferror(out);
-        fclose(out);
-        if (!ok || !MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) {
-            g_log("[net] can't write %s", path);
-            DeleteFileA(tmp);
-            return false;
-        }
-        fresh = true;
     }
     crypto_eddsa_key_pair(g_secret_key, g_public_key, seed);  // wipes seed
     g_have_key = true;
     char key_id[17];
     key_id_hex(g_public_key, key_id);
-    g_log("[net] player key %s (%s)", key_id, fresh ? "new" : path);
+    g_log("[net] player key %s (%s%s)", key_id, got == keyfile::MISSING ? "new" : path, g_identity_note == IN_PROTECTED ? ", now protected" : "");
     return true;
 }
 bool my_key_id(char out[17]) {

@@ -192,6 +192,8 @@ const char *my_role();
 // Player key (%LOCALAPPDATA%\opentruck\identity.key): loads it, or makes and saves a new one. Without a key the client
 // still joins but ignores AUTH_CHALLENGE (no role, bans by IP/name only). my_key_id: 16 hex digits + NUL.
 bool load_identity(const char *path);
+enum identity_note { IN_NONE, IN_NEW, IN_PROTECTED /* was a plain file until now */, IN_LOCKED, IN_DAMAGED };
+identity_note last_identity_note();  // how the last load_identity went
 bool my_key_id(char out[17]);
 // Signs text with the player key. Every use needs its own prefix, never one a server can pick (otp.h AUTH_DOMAIN).
 bool sign_text(const char *text, uint8_t public_key[32], uint8_t signature[64]);
