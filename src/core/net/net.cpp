@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
+#include <unordered_map>
 #include <vector>
 
 #include "net.h"
@@ -840,6 +841,45 @@ static void on_recovery_state(uint8_t state) {
     join_from_start();
     clear_remotes("rejoin");
 }
+// Pings. Ours is measured with the real clock, not the frame's, so a slow frame doesn't count twice.
+static double g_ping_sent, g_ping_ms;  // ms 0 = none yet
+static uint32_t clock_ms() {
+    LARGE_INTEGER ticks, per_s;
+    QueryPerformanceCounter(&ticks);
+    QueryPerformanceFrequency(&per_s);
+    return (uint32_t)(ticks.QuadPart / per_s.QuadPart * 1000 + ticks.QuadPart % per_s.QuadPart * 1000 / per_s.QuadPart);
+}
+static std::unordered_map<uint16_t, uint16_t> g_pings;
+static void ping_poll(double now) {
+    if (!(g_server_features & otp::FT_PING) || now - g_ping_sent < 2) return;
+    g_ping_sent = now;
+    otp::ping_body ping = {clock_ms(), g_ping_ms ? (uint16_t)(g_ping_ms + 0.5) : otp::NO_PING};
+    send_msg(otp::PING, &ping, sizeof ping);
+}
+static void on_pong(const uint8_t *body, int body_len) {
+    uint32_t sent;
+    if (body_len < (int)sizeof sent) return;
+    memcpy(&sent, body, sizeof sent);
+    uint32_t ms = clock_ms() - sent;
+    if (ms > otp::TIMEOUT_MS) return;
+    double real = ms ? ms : 1;
+    g_ping_ms = g_ping_ms ? g_ping_ms * 0.6 + real * 0.4 : real;  // one late packet shouldn't make it jump
+}
+static void on_pings(const uint8_t *body, int body_len) {
+    if (body_len < 1 || body_len < 1 + body[0] * (int)sizeof(otp::ping_entry)) return;
+    g_pings.clear();
+    for (int i = 0; i < body[0]; i++) {
+        otp::ping_entry entry;
+        memcpy(&entry, body + 1 + i * sizeof entry, sizeof entry);
+        if (entry.ms != otp::NO_PING) g_pings[entry.player] = entry.ms;
+    }
+}
+int ping(uint16_t id) {
+    if (!g_my_id) return -1;
+    if (id == g_my_id) return g_ping_ms ? (int)(g_ping_ms + 0.5) : -1;
+    auto found = g_pings.find(id);
+    return found == g_pings.end() ? -1 : found->second;
+}
 // 1 s for the first 5 tries, then 2, 4, 8 s: a dead or restarting server isn't flooded, a live one answers the first.
 static double join_interval() { return g_join_tries < 5 ? 1.0 : g_join_tries < 8 ? 2.0 : g_join_tries < 11 ? 4.0 : 8.0; }
 // Fit as many entries as possible into each part (entries are < 224 bytes, so every part takes at least one).
@@ -1284,6 +1324,8 @@ void poll(double now) {
                 g_welcome_time = now;
                 g_recovery_state = 0;
                 g_recovery_tries = 0;
+                g_ping_sent = g_ping_ms = 0;
+                g_pings.clear();
                 g_next_acc_send = 0;  // announce accessories right away
             }
             g_my_id = header.player;
@@ -1507,6 +1549,8 @@ void poll(double now) {
                 }
             }
             break;
+        case otp::PONG: on_pong(body, body_len); break;
+        case otp::PINGS: on_pings(body, body_len); break;
         case otp::RECOVERY_STATE:
             if (g_my_id && body_len >= 1) on_recovery_state(body[0]);
             break;
@@ -1526,6 +1570,7 @@ void poll(double now) {
     } else {
         prop_requests_poll(now);
         recovery_poll(now);
+        ping_poll(now);
         if (now >= g_next_acc_send) {
             g_next_acc_send = now + 5;
             send_accessories(0);

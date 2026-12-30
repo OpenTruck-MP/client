@@ -55,6 +55,7 @@ bool my_public_key(uint8_t out[32]) { return memset(out, 7, 32) != nullptr; }
 void set_recovery(const otp::recovery_set_body *) {}
 uint8_t recovery_state() { return getenv("OT_PREVIEW_RECOVERY") ? (uint8_t)atoi(getenv("OT_PREVIEW_RECOVERY")) : 0; }
 void rejoin() {}
+int ping(uint16_t id) { return id == 2 ? 42 : id == 1 ? 9 : id == 3 ? 118 : id == 4 ? 243 : -1; }
 bool my_key_id(char out[17]) {
     strcpy(out, "0123456789abcdef");
     return true;

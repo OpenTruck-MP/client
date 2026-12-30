@@ -51,6 +51,7 @@ int main(int argc, char **argv) {
     recovery_key::status(&info);
     char key[17] = "";
     net::my_key_id(key);
+    printf("PING %d\n", net::ping(id));
     printf("RESULT id=%u joins=%d said=%u key=%s have=%d failed=%d shown=%d\n", id, joins, said, key, info.have, info.failed, info.code[0] != 0);
     net::disconnect(true);
     return 0;

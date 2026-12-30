@@ -33,6 +33,7 @@ struct menu_snapshot {
     int remote_count;
     uint16_t ids[32];
     char names[32][otp::MAX_NAME + 1];
+    int pings[32], my_ping;       // ms, -1 = unknown (older server or client)
     float game_fps;
     bool have_server;             // host/port/name below are the live session's
     char host[64];
@@ -59,11 +60,13 @@ void menu_frame(const ot_state *s) {
     memset(&snap, 0, sizeof snap);
     snap.active = net::active();
     snap.my_id = net::my_id();
+    snap.my_ping = net::ping(snap.my_id);
     snprintf(snap.status, sizeof snap.status, "%s", net::status_text());
     snap.remote_count = net::remotes(snap.ids, 32);
     for (int i = 0; i < snap.remote_count; i++) {
         const char *name = net::remote_name(snap.ids[i]);
         snprintf(snap.names[i], sizeof snap.names[i], "%s", name ? name : "?");
+        snap.pings[i] = net::ping(snap.ids[i]);
     }
     snap.game_fps = game_fps;
     net::persist session;
@@ -359,11 +362,13 @@ static void draw_toasts(const ot_ui_ctx *ui, float top) {
 }
 
 // ---- status bar (panel closed): who's on, and that F2 opens the panel ----
+static ImU32 ping_color(int ms) { return ms < 80 ? ui_col::GOOD : ms < 160 ? ui_col::WARN : ui_col::BAD; }
 static float draw_status_bar(const ot_ui_ctx *ui, const menu_snapshot &snap) {
     if (!g_status_bar_on || !in_game(snap)) return scaled(12);
     const ui_fonts &fonts = ui_font();
     ImDrawList *draw = ImGui::GetForegroundDrawList();
-    char text[160];
+    char text[160], ping[16] = "";
+    if (snap.my_ping >= 0) snprintf(ping, sizeof ping, "%d ms", snap.my_ping);
     ImU32 dot;
     if (snap.my_id) {
         snprintf(text, sizeof text, "%s  -  %d player%s", current_server_name(snap), snap.remote_count + 1, snap.remote_count ? "s" : "");
@@ -376,11 +381,14 @@ static float draw_status_bar(const ot_ui_ctx *ui, const menu_snapshot &snap) {
         dot = ui_col::DIM;
     }
     ImVec2 text_dim = text_size(fonts.semibold, 14, text), key_dim = text_size(fonts.semibold, 12, "F2");
+    float name_w = text_dim.x;
+    if (ping[0]) text_dim.x += scaled(12) + text_size(fonts.semibold, 14, ping).x;
     float width = scaled(30) + text_dim.x + scaled(14) + key_dim.x + scaled(14) + scaled(10), height = scaled(28);
     ImVec2 bar_min(ui->screen_w * 0.5f - width * 0.5f, scaled(10)), bar_max = bar_min + ImVec2(width, height);
     draw->AddRectFilled(bar_min, bar_max, alpha(ui_col::PANEL, 0.82f), scaled(14));
     draw->AddCircleFilled(bar_min + scaled_vec(16, 14), scaled(4), dot, 12);
     text_at(draw, fonts.semibold, 14, bar_min + scaled_vec(28, 5), ui_col::TEXT, text);
+    if (ping[0]) text_at(draw, fonts.semibold, 14, bar_min + ImVec2(scaled(40) + name_w, scaled(5)), ping_color(snap.my_ping), ping);
     ImVec2 key_min(bar_min.x + scaled(30) + text_dim.x + scaled(12), bar_min.y + scaled(5)),
         key_max = key_min + ImVec2(key_dim.x + scaled(12), scaled(18));
     draw->AddRect(key_min, key_max, ui_col::DIM, scaled(4), scaled(1.2f));
@@ -504,9 +512,8 @@ static void server_card(const menu_snapshot &snap, const servers::entry &entry, 
         if (fill > 0)
             draw->AddRectFilled(bar_min, ImVec2(bar_min.x + (bar_max.x - bar_min.x) * (fill > 1 ? 1 : fill), bar_max.y),
                                 fill >= 1 ? ui_col::BAD : fill > 0.8f ? ui_col::WARN : ui_col::ACCENT, scaled(3));
-        ImU32 ping_color = entry.ping_ms < 80 ? ui_col::GOOD : entry.ping_ms < 160 ? ui_col::WARN : ui_col::BAD;
         snprintf(text, sizeof text, "%d ms", entry.ping_ms);
-        text_at(draw, fonts.semibold, 16, ImVec2(x_ping, center_y - scaled(10)), ping_color, text);
+        text_at(draw, fonts.semibold, 16, ImVec2(x_ping, center_y - scaled(10)), ping_color(entry.ping_ms), text);
     } else {
         const char *state = entry.state == servers::Q_WAIT       ? "Checking..."
                             : entry.state == servers::Q_BAD_HOST ? "Unknown address"
@@ -720,12 +727,19 @@ static void page_players(const menu_snapshot &snap) {
         bool hovered = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(pos, pos + ImVec2(width, height));
         draw->AddRectFilled(pos, pos + ImVec2(width, height), hovered ? ui_col::CARD_HOVER : ui_col::CARD, scaled(10));
         avatar(draw, pos + ImVec2(scaled(30), height * 0.5f), 16, name);
-        text_fit(draw, fonts.semibold, 17, pos + scaled_vec(58, 16), ui_col::TEXT, name, width - scaled(200));
+        text_fit(draw, fonts.semibold, 17, pos + scaled_vec(58, 16), ui_col::TEXT, name, width - scaled(270));
         char id_text[16];
         snprintf(id_text, sizeof id_text, "#%u", id);
         ImVec2 id_size = text_size(fonts.regular, 15, id_text);
         float x = pos.x + width - scaled(18) - id_size.x;
         text_at(draw, fonts.regular, 15, ImVec2(x, pos.y + scaled(18)), ui_col::DIM, id_text);
+        int ping = i < 0 ? snap.my_ping : snap.pings[i];
+        if (ping >= 0) {  // a column of its own, left of the YOU chip and the id
+            char ping_text[16];
+            snprintf(ping_text, sizeof ping_text, "%d ms", ping);
+            float ping_w = text_size(fonts.semibold, 15, ping_text).x;
+            text_at(draw, fonts.semibold, 15, ImVec2(pos.x + width - scaled(140) - ping_w, pos.y + scaled(18)), ping_color(ping), ping_text);
+        }
         if (i < 0) {
             ImVec2 you_size = text_size(fonts.semibold, 12, "YOU");
             ImVec2 chip_min(x - you_size.x - scaled(26), pos.y + scaled(17)), chip_max(x - scaled(12), pos.y + scaled(37));

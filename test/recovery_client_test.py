@@ -58,6 +58,7 @@ def test_story():
     check(os.path.exists(os.path.join(folder, "pc", "identity-%s.key" % first["key"])), "the old key file is still there")
     check(not play("thief", 43235)["id"], "the thief is out")
     again = play("pc", 43235)
+    check(re.search(r"PING ([1-9]|[1-9]\d)\n", again["out"]), "it measures its ping", again["out"])
     check(again["id"] and again["joins"] == 1 and again["key"] == back["key"], "the owner joins as always", again["out"])
     new = play("newpc", 43235, "use", code, seconds=4)
     check(new["id"] and new["said"] == 1 and "%s (now %s)" % (first["key"], new["key"]) in text(srv + "/server.log"), "on a new PC the code gives that PC's key the account", new["out"])

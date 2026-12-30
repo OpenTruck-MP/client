@@ -208,6 +208,7 @@ bool my_public_key(uint8_t out[32]);
 // Goes to every server we join from now on (recovery.h). null = none. recovery_state: this server's answer, 0 = none yet.
 void set_recovery(const otp::recovery_set_body *said);
 uint8_t recovery_state();
+int ping(uint16_t id);  // ms of a player, us too. -1 = unknown
 void rejoin();  // log in again, with the player key we have now
 // Signs text with the player key. Every use needs its own prefix, never one a server can pick (otp.h AUTH_DOMAIN).
 bool sign_text(const char *text, uint8_t public_key[32], uint8_t signature[64]);
