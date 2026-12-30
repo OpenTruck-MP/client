@@ -1,5 +1,6 @@
 // Self-updater (docs/16-updates.md): checks a signed manifest at config.ini `update_url`, downloads changed DLLs, swaps the
-// core through the host's hot reload when you're not on a server, and replaces the plugin for the next game start.
+// core through the host's hot reload when you're not on a server (or at the next game start), and replaces the plugin for the
+// next game start.
 #pragma once
 #include "../../common/ot_api.h"
 
@@ -8,7 +9,7 @@ void init(const ot_host *host);           // from ot_core_init (after config_loa
 void configure(const char *url, bool autoinstall);  // from config_load; restarts the worker if the URL changed
 void shutdown();                          // from ot_core_shutdown: stops and joins the worker
 void tick(bool on_server);                // game thread, every frame: applies a downloaded core once you're off a server
-                                          // (at once, on a server too, when the server asked for the update)
+                                          // (at once, on a server too, when the server or `update install` asked)
 // A pushed update (docs/16 "Pushed updates"), any thread: check now, install what is published even with auto_update = 0,
 // swap the core right away, and log "[update] <from> asked for an update: <result>". from: "server" or "web admin";
 // build: the build the request named ("" = any; informational).

@@ -10,13 +10,14 @@
 // checked, then:
 //   - opentruck.dll: the running plugin is renamed aside (opentruck-old-<n>.bak, deleted on a later start) and the new one is
 //     moved into its place. It runs from the next game start.
-//   - opentruck_core.dll, same plugin API: staged in <data>\update\; tick() moves it over core\opentruck_core.dll once you're
-//     off a server and the host hot-reloads it.
+//   - opentruck_core.dll, same plugin API: staged in <data>\update\ with its manifest. tick() moves it over
+//     core\opentruck_core.dll once you're off a server and the host hot-reloads it, or the plugin checks it again and
+//     installs it at the next game start (otupd::install_staged). `update install` puts it in at once, on a server too.
 //   - opentruck_core.dll, different API: written as core\opentruck_core.next.dll; the new plugin moves it in at the next start.
 // A dev build (OT_GIT_REV ends in -dirty) or a dev deploy (core\dev, written by tools\deploy_client.ps1) only reports
 // updates, it never installs one. No update_url line in config.ini = OT_DEFAULT_UPDATE_URL; an empty value = off.
 // The game server (CLIENT_UPDATE, docs/04) and the web admin ("Update active users": X-OT-Update on a live log reply, docs/17)
-// can push an update (docs/16 "Pushed updates"). Both go through request_update(): check at once, install even with
+// can push an update (docs/16 "Pushed updates"). Both go through request_update(), `update install` does the same: check at once, install even with
 // auto_update = 0, and swap the core right away, on a server too (the network session survives the reload: core.cpp
 // persist_save_net / persist_restore_net rejoin with the same nonce). Every check above still applies.
 #include <windows.h>
@@ -39,12 +40,12 @@ char g_status[200] = "off (no update_url in config.ini)";
 char g_url[512];  // base URL with a trailing '/'; only changed while the worker is stopped
 volatile bool g_auto_install = true;
 HANDLE g_thread, g_wake;  // g_wake (auto-reset): shutdown, `update check`, `update install`
-volatile LONG g_stop, g_force_install, g_available;
-volatile LONG g_core_ready;          // <data>\update\opentruck_core.dll is verified and waits until you're off a server
+volatile LONG g_stop, g_available;
+volatile LONG g_core_ready;          // <data>\update\opentruck_core.dll is verified and waits for tick() or the next game start
 volatile LONG g_update_requested;    // an update was requested (request_update): the next check installs and reports back
 volatile LONG g_apply_now;           // install the staged core on the next tick() even on a server (set before g_core_ready)
 char g_requested_build[96];          // the build the request named ("" = whatever is published); written before g_update_requested
-char g_requested_by[32] = "server";  // who asked: "server" (CLIENT_UPDATE) or "web admin" (X-OT-Update)
+char g_requested_by[32] = "server";  // who asked: "server" (CLIENT_UPDATE), "web admin" (X-OT-Update) or "you" (`update install`)
 char g_ready_build[160];             // build id of the staged core, for the report in tick()
 otupd::cancel g_cancel;              // stop() aborts a download in progress
 
@@ -176,12 +177,17 @@ void check(bool install, bool requested) {
     if (new_core && ((live && g_core_ready && file_matches(staged, *new_core)) || (!live && file_matches(next, *new_core)))) {
         if (requested && live) {  // already downloaded: tick() puts it in now and reports
             InterlockedExchange(&g_apply_now, 1);
-            set_status("build %s downloaded; installing it now (the %s asked)", release.build, g_requested_by);
+            set_status("build %s downloaded; installing it now (%s asked)", release.build, g_requested_by);
             return;
         }
-        set_status("build %s downloaded; it installs when you leave the server%s", release.build, live ? "" : " and restart the game");
+        set_status(live ? "build %s downloaded; it installs when you leave the server or restart the game"
+                        : "build %s downloaded; restart the game to finish", release.build);
         reply(requested, "build %s is downloaded; restart the game to finish", release.build);
         return;  // already waiting for tick() / the next start
+    }
+    if (!new_core && InterlockedExchange(&g_core_ready, 0)) {  // the site went back to the build we run: drop the other one
+        InterlockedExchange(&g_apply_now, 0);
+        otupd::remove_staged(g_host->data_dir);
     }
     if (!new_plugin && !new_core) {
         g_available = 0;
@@ -235,6 +241,7 @@ void check(bool install, bool requested) {
         char dir[MAX_PATH];
         snprintf(dir, sizeof dir, "%supdate", g_host->data_dir);
         CreateDirectoryA(dir, nullptr);
+        if (live) InterlockedExchange(&g_core_ready, 0);  // tick() must not take the older staged core halfway through
         if (!otupd::write_file(live ? staged : next, core_data)) {
             DWORD error = GetLastError();
             set_status("can't save the new core (%lu)", error);
@@ -242,6 +249,10 @@ void check(bool install, bool requested) {
             return;
         }
         if (live) {
+            char staged_manifest[MAX_PATH];
+            snprintf(staged_manifest, sizeof staged_manifest, "%supdate\\manifest.txt", g_host->data_dir);
+            if (!otupd::write_file(staged_manifest, manifest_text))  // tick() can still install it, the next start may not
+                g_host->log("[update] can't save the manifest of the new core (%lu)", GetLastError());
             snprintf(g_ready_build, sizeof g_ready_build, "%s%s", release.build,
                      new_plugin ? "; the new plugin runs from the next game start" : "");
             if (requested) InterlockedExchange(&g_apply_now, 1);
@@ -251,10 +262,9 @@ void check(bool install, bool requested) {
     g_available = 0;
     if (new_core && live) {
         if (requested)
-            set_status("build %s downloaded; installing it now (the %s asked)", release.build, g_requested_by);
+            set_status("build %s downloaded; installing it now (%s asked)", release.build, g_requested_by);
         else
-            set_status("build %s downloaded; it installs when you leave the server%s", release.build,
-                       new_plugin ? " (plugin: restart the game)" : "");
+            set_status("build %s downloaded; it installs when you leave the server or restart the game", release.build);
     } else {
         set_status("build %s installed; restart the game to finish", release.build);
         reply(requested, "installed %s; restart the game to finish", release.build);
@@ -266,9 +276,8 @@ DWORD WINAPI worker(void *) {
     for (;;) {
         WaitForSingleObject(g_wake, wait);
         if (g_stop) break;
-        bool force = InterlockedExchange(&g_force_install, 0) != 0;
         bool requested = InterlockedExchange(&g_update_requested, 0) != 0;
-        check(g_auto_install || force || requested, requested);
+        check(g_auto_install || requested, requested);
         wait = RECHECK_MS;
     }
     return 0;
@@ -345,6 +354,7 @@ void tick(bool on_server) {
         reply(requested, "can't install the new core (%lu)", error);
         return;
     }
+    otupd::remove_staged(g_host->data_dir);  // its manifest
     set_status("installing the new core (the plugin reloads it now)");
     reply(requested, "installed %s (the core reloads now%s)", g_ready_build, on_server ? "; you stay on the server" : "");
     if (requested) {  // the next core checks in with the web server right away, so the admin page sees the new build
@@ -394,7 +404,20 @@ void command(const char *args) {
             g_host->log("[update] %s", current);
             return;
         }
-        if (args[0] == 'i') InterlockedExchange(&g_force_install, 1);
+        if (args[0] == 'i') {
+            if (g_update_requested) {
+                g_host->log("[update] an install is already on its way (%s asked)", g_requested_by);
+                return;
+            }
+            snprintf(g_requested_by, sizeof g_requested_by, "you");
+            g_requested_build[0] = 0;
+            if (g_core_ready) {  // downloaded and checked: the next tick() installs it and says so
+                InterlockedExchange(&g_apply_now, 1);
+                return;
+            }
+            g_host->log("[update] checking now; a new core goes in as soon as it is downloaded");
+            InterlockedExchange(&g_update_requested, 1);
+        }
         SetEvent(g_wake);
     } else {
         g_host->log("[update] usage: update | update check | update install");

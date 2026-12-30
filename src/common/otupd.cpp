@@ -285,4 +285,54 @@ bool download(const std::string &base_url, const file &entry, std::string *out, 
     return true;
 }
 
+void remove_staged(const char *data_dir) {
+    std::string dir = std::string(data_dir) + "update\\";
+    DeleteFileA((dir + "opentruck_core.dll").c_str());
+    DeleteFileA((dir + "manifest.txt").c_str());
+}
+
+staged_result install_staged(const char *data_dir, int api, const char *release_core, char *text, size_t text_size) {
+    std::string dir = std::string(data_dir) + "update\\", staged = dir + "opentruck_core.dll";
+    std::string core = std::string(data_dir) + "core\\opentruck_core.dll", data, manifest_text;
+    if (GetFileAttributesA(staged.c_str()) == INVALID_FILE_ATTRIBUTES) return STAGED_NONE;
+    if (!read_file(staged.c_str(), &data)) {
+        snprintf(text, text_size, "can't read the downloaded core");
+        return STAGED_FAILED;
+    }
+    char reason[200] = "";
+    bool ok = false;
+    std::string build;
+    if (read_file((dir + "manifest.txt").c_str(), &manifest_text)) {
+        manifest release;
+        if (parse(manifest_text, &release, reason, sizeof reason)) {
+            if (release.api != api) {
+                snprintf(reason, sizeof reason, "it needs plugin API %d, this is %d", release.api, api);
+            } else {
+                for (const file &entry : release.files)
+                    if (!strcmp(entry.name, "opentruck_core.dll") && matches(data, entry)) ok = true;
+                if (ok) build = release.build;
+                else snprintf(reason, sizeof reason, "it doesn't match its manifest");
+            }
+        }
+    } else {
+        uint8_t want[32], got[32];
+        sha256(data.data(), data.size(), got);
+        ok = strlen(release_core) == 64 && hex::decode_strict(release_core, 32, want) && !memcmp(want, got, 32);
+        if (ok) build = "of this plugin";
+        else snprintf(reason, sizeof reason, "no manifest, and it isn't this plugin's core");
+    }
+    if (!ok) {
+        remove_staged(data_dir);
+        snprintf(text, text_size, "threw away the downloaded core: %s", reason);
+        return STAGED_REJECTED;
+    }
+    if (!MoveFileExA(staged.c_str(), core.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        snprintf(text, text_size, "can't install the downloaded core (%lu)", GetLastError());
+        return STAGED_FAILED;
+    }
+    remove_staged(data_dir);
+    snprintf(text, text_size, "installed the downloaded core (build %s)", build.c_str());
+    return STAGED_INSTALLED;
+}
+
 }  // namespace otupd

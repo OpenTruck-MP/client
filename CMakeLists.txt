@@ -60,10 +60,10 @@ add_custom_target(ot_rev
   BYPRODUCTS ${OT_REV_DIR}/ot_rev.h VERBATIM)
 
 # Loaded by ATS from bin\win_x64\plugins\.
-add_library(opentruck SHARED src/host/host.cpp src/host/devtools.cpp src/host/opentruck.def)
+add_library(opentruck SHARED src/host/host.cpp src/host/devtools.cpp src/host/opentruck.def src/common/otupd.cpp)
 target_include_directories(opentruck PRIVATE "${SCS_SDK_DIR}/include" "${OT_REV_DIR}")
-target_link_libraries(opentruck PRIVATE imgui d3d11 dxgi dxguid windowscodecs ole32 oleaut32)
-add_dependencies(opentruck ot_rev)
+target_link_libraries(opentruck PRIVATE imgui d3d11 dxgi dxguid windowscodecs ole32 oleaut32 winhttp bcrypt monocypher)
+add_dependencies(opentruck ot_rev ot_core_sha)
 
 # Hot-reloaded by the host from %LOCALAPPDATA%\opentruck\core\.
 add_library(opentruck_core SHARED src/core/core.cpp src/core/devcmd.cpp src/core/addrmap/addrmap.cpp src/core/commands.cpp src/core/persist.cpp src/core/config.cpp src/core/net/net.cpp src/core/world/world.cpp src/core/world/sky.cpp src/core/world/gps.cpp src/core/world/fatigue.cpp src/core/world/money.cpp src/core/world/props.cpp src/core/world/traffic.cpp src/core/world/traffic_send.cpp src/core/world/traffic_recv.cpp src/core/world/traffic_ai.cpp src/core/world/traffic_ai_cmd.cpp src/core/world/traffic_ai_trailer.cpp src/core/world/traffic_ai_lane.cpp src/core/world/traffic_ai_trailer_info.cpp src/core/world/traffic_gate.cpp src/core/world/traffic_handover.cpp src/core/world/traffic_cleanup.cpp src/core/world/traffic_tags.cpp src/core/world/teardown.cpp src/core/world/jobs.cpp src/core/world/camera_mode.cpp src/core/vehicle/vehicle.cpp src/core/vehicle/trailer.cpp src/core/vehicle/remotes.cpp src/core/vehicle/rv.cpp src/core/vehicle/rv_trailer.cpp src/core/vehicle/rv_steer.cpp src/core/vehicle/warp.cpp src/core/vehicle/damage.cpp src/core/vehicle/trace.cpp src/core/ui/nametags.cpp src/core/ui/mapdots.cpp src/core/ui/chat_ui.cpp src/core/net/chat.cpp src/core/ui/ui.cpp src/core/ui/menu.cpp src/core/ui/servers.cpp src/core/net/update.cpp src/core/net/logpack.cpp src/core/net/logsend.cpp src/core/net/stats.cpp src/common/otupd.cpp
@@ -81,6 +81,14 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/update_pubkey.txt")
   file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/update_pubkey.txt" OT_UPDATE_PUBKEY REGEX "^[0-9a-fA-F]+$" LIMIT_COUNT 1)
 endif()
 target_compile_definitions(opentruck_core PRIVATE OT_UPDATE_PUBKEY="${OT_UPDATE_PUBKEY}")
+target_compile_definitions(opentruck PRIVATE OT_UPDATE_PUBKEY="${OT_UPDATE_PUBKEY}")
+
+# The plugin knows the hash of the core built with it, so it can install one that an older updater downloaded (docs/16).
+add_custom_target(ot_core_sha
+  COMMAND ${CMAKE_COMMAND} -DDLL=$<TARGET_FILE:opentruck_core> -DOUT=${OT_REV_DIR}/ot_core_sha.h
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/core_sha.cmake
+  BYPRODUCTS ${OT_REV_DIR}/ot_core_sha.h VERBATIM)
+add_dependencies(ot_core_sha opentruck_core)
 
 # Release signing tool (not deployed): build\client\<Config>\ot_sign.exe keygen|sign|verify (docs/16)
 add_executable(ot_sign tools/ot_sign.cpp)
@@ -92,6 +100,10 @@ target_include_directories(update_selftest PRIVATE "${OT_REV_DIR}")
 target_compile_definitions(update_selftest PRIVATE OT_UPDATE_PUBKEY="${OT_UPDATE_PUBKEY}" OT_UPDATE_ALLOW_DIRTY)
 target_link_libraries(update_selftest PRIVATE winhttp bcrypt monocypher)
 add_dependencies(update_selftest ot_rev)
+
+# Runs the plugin and core without the game, for update tests across restarts (test/update_restart.py): plugin_run.exe
+add_executable(plugin_run test/plugin_run.cpp)
+target_include_directories(plugin_run PRIVATE "${SCS_SDK_DIR}/include")
 
 # Offline test of the log bundle and uploads (docs/17): build\client\<Config>\logs_selftest.exe zip|report|live ...
 add_executable(logs_selftest test/logs_selftest.cpp src/core/net/logpack.cpp src/core/net/logsend.cpp src/core/net/update.cpp src/common/otupd.cpp)

@@ -38,9 +38,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 
 #include "../common/ot_api.h"
 #include "../common/ini.h"
+#include "../common/otupd.h"
 #include "devtools.h"
 #include "scssdk_input.h"
 #include "ot_rev.h"  // OT_GIT_REV (generated, cmake/git_rev.cmake)
+#include "ot_core_sha.h"  // OT_CORE_SHA256 (generated, cmake/core_sha.cmake)
 
 static FILE *g_log;
 static char g_data_dir[MAX_PATH];
@@ -1153,6 +1155,18 @@ SCSAPI_RESULT scs_input_init(const scs_u32_t version, const scs_input_init_param
 }
 SCSAPI_VOID scs_input_shutdown(void) { dev_input_shutdown(); }
 
+// A core the updater downloaded last time (docs/16). With autoconnect the player is on a server before the download is done
+// and no frames run in the main menu, so for most players this is the only place it can go in.
+static void install_staged_core() {
+    char dev_marker[MAX_PATH];
+    snprintf(dev_marker, sizeof dev_marker, "%score\\dev", g_data_dir);  // tools\deploy_client.ps1
+    if (strstr(OT_GIT_REV, "-dirty") || GetFileAttributesA(dev_marker) != INVALID_FILE_ATTRIBUTES) return;
+    if (!host_config_int("auto_update", 1)) return;
+    char text[300];
+    if (otupd::install_staged(g_data_dir, OT_API_VERSION, OT_CORE_SHA256, text, sizeof text) != otupd::STAGED_NONE)
+        host_log("[host] update: %s", text);
+}
+
 SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version, const scs_telemetry_init_params_t *const params) {
     if (version != SCS_TELEMETRY_VERSION_1_01 && version != SCS_TELEMETRY_VERSION_1_00) return SCS_RESULT_unsupported;
     const scs_telemetry_init_params_v100_t *init = (const scs_telemetry_init_params_v100_t *)params;
@@ -1229,6 +1243,7 @@ SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version, const scs_telemetry_in
             host_log(MoveFileExA(next, staged, MOVEFILE_REPLACE_EXISTING) ? "[host] installed the staged core update"
                                                                           : "[host] staged core update: move failed (%lu)", GetLastError());
     }
+    install_staged_core();
     core_check_reload();
     overlay_install();
     if (g_game_log) g_game_log(SCS_LOG_TYPE_message, "[opentruck] plugin loaded");

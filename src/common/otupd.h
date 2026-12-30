@@ -61,4 +61,11 @@ bool parse(const std::string &text, manifest *out, char *err, size_t err_size);
 bool download(const std::string &base_url, const file &entry, std::string *out, char *err, size_t err_size,
               cancel *cancel_token = nullptr);
 
+// Puts a core that the updater left in <data>\update\ in place, for the plugin before it loads any core (host.cpp). It must
+// match the signed manifest saved next to it or, when an older updater staged it without one, release_core: the SHA-256 (hex)
+// of the core built together with this plugin. A core that matches neither is deleted; the updater downloads it again.
+enum staged_result { STAGED_NONE, STAGED_INSTALLED, STAGED_REJECTED, STAGED_FAILED };
+staged_result install_staged(const char *data_dir, int api, const char *release_core, char *text, size_t text_size);
+void remove_staged(const char *data_dir);  // the staged core and its manifest
+
 }  // namespace otupd
