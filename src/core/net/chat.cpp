@@ -71,6 +71,49 @@ static void copy_text(char *out, size_t out_size, const uint8_t *data, int len) 
     out[n] = 0;
 }
 
+static chat_complete::receiver g_commands;                  // game thread
+static uint16_t g_commands_as;                              // our id when they came, 0 = none
+static chat_complete::command_list g_shown_commands;        // these three: g_lock
+static std::vector<chat_complete::named_player> g_players;
+static unsigned g_commands_seq = 1;
+
+static void share_commands() {
+    AcquireSRWLockExclusive(&g_lock);
+    g_shown_commands = g_commands.now;
+    g_commands_seq++;
+    ReleaseSRWLockExclusive(&g_lock);
+}
+bool read_commands(chat_complete::command_list *commands, std::vector<chat_complete::named_player> *players, unsigned *seq) {
+    AcquireSRWLockShared(&g_lock);
+    bool changed = g_commands_seq != *seq;
+    if (changed) {
+        *commands = g_shown_commands;
+        *players = g_players;
+        *seq = g_commands_seq;
+    }
+    ReleaseSRWLockShared(&g_lock);
+    return changed;
+}
+static void commands_frame() {
+    if (g_commands_as && net::my_id() != g_commands_as) {  // another server, or none
+        g_commands.clear();
+        g_commands_as = 0;
+        share_commands();
+    }
+    static double s_next;
+    if (g_now < s_next && s_next - g_now < 1) return;
+    s_next = g_now + 0.5;
+    uint16_t ids[256];
+    int count = net::remotes(ids, 256);
+    std::vector<chat_complete::named_player> players;
+    for (int i = 0; i < count; i++) players.push_back({net::remote_name(ids[i]), ids[i]});
+    if (players == g_players) return;  // only this thread writes it
+    AcquireSRWLockExclusive(&g_lock);
+    g_players = players;
+    g_commands_seq++;
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
 static void on_net(uint8_t type, uint16_t about, const uint8_t *body, int body_len) {
     if (type == otp::SERVER_TEXT) {  // net.cpp checked the length
         char text[otp::MAX_SERVER_TEXT + 1];
@@ -87,6 +130,13 @@ static void on_net(uint8_t type, uint16_t about, const uint8_t *body, int body_l
                 g_pending[i] = g_pending[--g_pending_count];
                 break;
             }
+        return;
+    }
+    if (type == otp::COMMANDS) {
+        if (g_commands.take(body, body_len)) {
+            g_commands_as = net::my_id();
+            share_commands();
+        }
         return;
     }
     otp::chat_msg_body head;
@@ -199,6 +249,7 @@ void shutdown() {
 
 void frame(const ot_state *s) {
     g_now = s->time_s;
+    commands_frame();
     for (int i = 0; i < g_pending_count; i++) {
         pending &item = g_pending[i];
         if (g_now < item.next) continue;

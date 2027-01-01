@@ -3,6 +3,7 @@
 #pragma once
 #include <stdint.h>
 #include "../../common/ot_api.h"
+#include "../ui/chat_complete.h"
 
 namespace chat {
 
@@ -29,6 +30,8 @@ void command(const char *args);      // `chat <text>` | `chat say <text>` | `cha
 void note(const char *text);         // a LOCAL line (ours, not sent), e.g. why a command was refused. Game thread.
 // Render thread: copy the history when it changed since *seq (returns false = unchanged, *out untouched).
 bool read(history *out, unsigned *seq);
+// Render thread: what can be typed after a / (from the server) and who is online, when it changed since *seq.
+bool read_commands(chat_complete::command_list *commands, std::vector<chat_complete::named_player> *players, unsigned *seq);
 int key();                           // the chat open key (VK), 0 = off
 const char *key_name();              // e.g. "Y"
 

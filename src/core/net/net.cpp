@@ -1615,6 +1615,7 @@ void poll(double now) {
             break;
         case otp::CHAT_MSG:
         case otp::CHAT_ACK:
+        case otp::COMMANDS:
             if (g_my_id && g_chat_handler) g_chat_handler(header.type, header.player, body, body_len);
             break;
         case otp::JOB_POST: on_job_post(body, body_len); break;

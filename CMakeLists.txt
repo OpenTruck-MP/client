@@ -120,6 +120,8 @@ add_dependencies(logs_selftest ot_rev)
 # Offline tests of what the server's rules and zone lists do (world/rules_state.h, ui/zones_state.h)
 add_executable(rules_selftest test/rules_selftest.cpp)
 add_executable(zones_selftest test/zones_selftest.cpp)
+# Filling in chat commands (ui/chat_complete.h)
+add_executable(complete_selftest test/complete_selftest.cpp)
 # What the server browser reads from a server's answer (ui/server_info.h)
 add_executable(servers_selftest test/servers_selftest.cpp)
 # The SRV lookup (net/srv.h): build\client\<Config>\srv_selftest.exe [full record name to ask DNS for]

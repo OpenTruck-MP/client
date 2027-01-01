@@ -1,7 +1,7 @@
 // Chat window in the overlay (docs/14 "Chat"), render thread. Bottom left: the last lines, fading out when nobody types;
 // with the chat key (OT_UI_CHAT) or F2 open, the whole history (scrollable) plus an input box (with F2, only beside the panel,
 // hidden when there's no room). Enter sends (and closes chat
-// mode), Esc closes. Lines come from net/chat.cpp; sending goes back as a `chat say` command (ui_post_command).
+// mode), Esc closes. After a / the commands that fit show above the box (chat_complete.h): Tab fills in, Up/Down picks. Lines come from net/chat.cpp; sending goes back as a `chat say` command (ui_post_command).
 #include "chat_ui.h"
 #include <windows.h>
 #include <stdio.h>
@@ -12,6 +12,7 @@
 #include "ui.h"
 #include "menu.h"
 #include "../net/chat.h"
+#include "chat_complete.h"
 #include "shared/otp.h"
 
 static chat::history g_lines;  // render thread's copy
@@ -102,6 +103,71 @@ static void draw_line(const chat::line &item, float alpha) {
     draw_segments(line);
 }
 
+// ---- filling in commands ----
+constexpr int SHOW_SUGGESTIONS = 8, SHOW_USAGE = 3;
+static chat_complete::command_list g_commands;
+static std::vector<chat_complete::named_player> g_players;
+static unsigned g_commands_seq;
+static chat_complete::answer g_fits;  // for g_fits_line
+static std::string g_fits_line;
+static int g_picked;
+
+static void find_fits() {
+    bool changed = chat::read_commands(&g_commands, &g_players, &g_commands_seq);
+    if (!changed && g_fits_line == g_input) return;
+    std::string was = (size_t)g_picked < g_fits.suggestions.size() && g_fits_line == g_input ? g_fits.suggestions[g_picked].text : "";
+    g_fits_line = g_input;
+    g_fits = chat_complete::complete(g_commands, g_players, g_fits_line);
+    g_picked = 0;
+    for (size_t i = 0; i < g_fits.suggestions.size(); i++)
+        if (g_fits.suggestions[i].text == was) g_picked = (int)i;  // the list came again while picking
+}
+static int fits_rows() {
+    int suggestions = (int)g_fits.suggestions.size();
+    return suggestions ? (suggestions < SHOW_SUGGESTIONS ? suggestions : SHOW_SUGGESTIONS) : (int)g_fits.usage.size() < SHOW_USAGE ? (int)g_fits.usage.size() : SHOW_USAGE;
+}
+static void draw_fits(float s) {
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    float line_h = ImGui::GetTextLineHeight(), width = ImGui::GetContentRegionAvail().x;
+    int rows = fits_rows(), count = (int)g_fits.suggestions.size();
+    int first = g_picked < rows ? 0 : g_picked - rows + 1;
+    for (int row = 0; row < rows; row++) {
+        ImVec2 pos = ImGui::GetCursorScreenPos(), end(pos.x + width, pos.y + line_h);
+        ImGui::PushClipRect(pos, end, true);
+        if (count) {
+            const chat_complete::suggestion &item = g_fits.suggestions[first + row];
+            bool picked = first + row == g_picked;
+            if (picked) draw->AddRectFilled(pos, end, ui_col::CARD_HOVER, 4 * s);
+            draw->AddText(ImVec2(pos.x + 6 * s, pos.y), picked ? ui_col::ACCENT : ui_col::TEXT, item.shown.c_str());
+            float help_x = pos.x + 6 * s + ImGui::CalcTextSize(item.shown.c_str()).x + 14 * s;
+            draw->AddText(ImVec2(help_x > pos.x + 130 * s ? help_x : pos.x + 130 * s, pos.y), ui_col::DIM, item.help.c_str());
+            if (row == rows - 1 && count > rows) {
+                char more[24];
+                snprintf(more, sizeof more, "%d of %d", g_picked + 1, count);
+                draw->AddText(ImVec2(end.x - ImGui::CalcTextSize(more).x - 6 * s, pos.y), ui_col::MUTED, more);
+            }
+        } else {
+            draw->AddText(ImVec2(pos.x + 6 * s, pos.y), ui_col::MUTED, g_fits.usage[row].c_str());
+        }
+        ImGui::PopClipRect();
+        ImGui::Dummy(ImVec2(width, line_h));
+    }
+}
+static int on_input(ImGuiInputTextCallbackData *data) {
+    int count = (int)g_fits.suggestions.size();
+    if (!count || g_fits_line != std::string(data->Buf, data->BufTextLen)) return 0;  // typed since: the next frame knows
+    if (data->EventFlag == ImGuiInputTextFlags_CallbackHistory) {
+        g_picked = (g_picked + (data->EventKey == ImGuiKey_UpArrow ? count - 1 : 1)) % count;
+    } else if (data->EventFlag == ImGuiInputTextFlags_CallbackCompletion) {
+        const chat_complete::suggestion &item = g_fits.suggestions[g_picked];
+        std::string line = g_fits_line.substr(0, g_fits.from) + item.text + (item.more ? " " : "");
+        if ((int)line.size() >= data->BufSize) return 0;
+        data->DeleteChars(0, data->BufTextLen);
+        data->InsertChars(0, line.c_str());
+    }
+    return 0;
+}
+
 static void draw_chat(const ot_ui_ctx *ui) {
     if (chat::read(&g_lines, &g_seq)) g_scroll_down = true;
     int mode = ui_mode(ui);
@@ -149,17 +215,25 @@ static void draw_chat(const ot_ui_ctx *ui) {
         return;
     }
     if (typing) {
+        find_fits();
+        int rows = fits_rows();
+        static int s_rows;
+        if (rows != s_rows) s_rows = rows, g_scroll_down = true;  // the newest lines stay above the list
+        if (rows) history_h -= rows * (ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y);  // the window stays as big as it is
         ImGui::BeginChild("##lines", ImVec2(width - ImGui::GetStyle().WindowPadding.x * 2, history_h));
         if (!g_lines.count) ImGui::TextDisabled("No messages yet.");
         for (int i = 0; i < g_lines.count; i++) draw_line(g_lines.lines[i], 1.0f);
         if (g_scroll_down || opened) ImGui::SetScrollHereY(1.0f);
         g_scroll_down = false;
         ImGui::EndChild();
+        draw_fits(s);
 
         if (opened) ImGui::SetKeyboardFocusHere();
         ImGui::SetNextItemWidth(-1);
         bool enter = ImGui::InputTextWithHint("##input", "Say something (/help for commands)", g_input, sizeof g_input,
-                                              ImGuiInputTextFlags_EnterReturnsTrue);
+                                              ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCompletion |
+                                                  ImGuiInputTextFlags_CallbackHistory,
+                                              on_input);
         if (enter) {
             if (g_input[0]) {
                 char line[16 + sizeof g_input];
@@ -173,7 +247,7 @@ static void draw_chat(const ot_ui_ctx *ui) {
         if (mode == OT_UI_CHAT && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ui_request_mode(OT_UI_CLOSED);
         if (mode == OT_UI_CHAT) {
             ImGui::PushStyleColor(ImGuiCol_Text, ui_col::DIM);
-            ImGui::TextUnformatted("Enter: send   Esc: close   F2: menu");
+            ImGui::TextUnformatted(g_fits.suggestions.empty() ? "Enter: send   Esc: close   F2: menu" : "Tab: fill in   Up/Down: pick   Enter: send   Esc: close");
             ImGui::PopStyleColor();
         }
     } else {

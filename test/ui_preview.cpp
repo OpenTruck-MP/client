@@ -6,6 +6,8 @@
 //
 // OT_PREVIEW_SIZES=1: also changes the UI size to 60, 200 and back to 100 %, and checks that the mouse stays visible and nothing drifts.
 //
+// OT_PREVIEW_TYPE="/zone gh\\t": types this into the chat (page 9), \\t = Tab, \\v = arrow down.
+//
 // Data dir: build\client\ui_preview\ (made on first run; put a servers.json there, or it copies the one from
 // %LOCALAPPDATA%\opentruck). The server browser pings the listed servers for real.
 #include <windows.h>
@@ -107,6 +109,28 @@ static void fake_chat(uint8_t kind, uint16_t from, uint16_t to, const char *name
     memcpy(body + sizeof head + head.name_len, role, head.role_len);
     memcpy(body + sizeof head + head.name_len + head.role_len, text, head.text_len);
     net::g_chat_handler(otp::CHAT_MSG, from, body, (int)(sizeof head + head.name_len + head.role_len + head.text_len));
+}
+
+// A command list through the real COMMANDS parser.
+static void fake_commands() {
+    static const char *const lines[] = {"help\tLists the commands", "list\tWho is online", "msg <player> <text>\tA private message", "report <player> <reason>\tTell the people who run this server",
+                                        "group invite <player>\tAsk someone into your group", "group leave\tLeave your group", "zones\tEvery zone", "zone add <name> <radius>\tA circle where you are, in metres",
+                                        "zone ghost <zone> on|off\tPlayers in it drive through each other", "zone label <zone> <text>\tShown on the screen of who drives in",
+                                        "roll [sides]\troll a die for everyone to see", "where\tyour position", "barrier\tputs one on the road", "<zone>\tdepot\tyard"};
+    otp::commands_head head = {7, 0, 1, (uint8_t)(sizeof lines / sizeof lines[0])};
+    std::string body((const char *)&head, sizeof head);
+    for (const char *line : lines) body += (char)strlen(line), body += line;
+    net::g_chat_handler(otp::COMMANDS, 0, (const uint8_t *)body.data(), (int)body.size());
+}
+static void type_key(const char *text, int frame) {  // one key per frame, from frame 10
+    static ImGuiKey down = ImGuiKey_None;
+    ImGuiIO &io = ImGui::GetIO();
+    if (down != ImGuiKey_None) io.AddKeyEvent(down, false), down = ImGuiKey_None;
+    int at = frame - 10;
+    if (at < 0 || at >= (int)strlen(text)) return;
+    if (text[at] == '\t') io.AddKeyEvent(down = ImGuiKey_Tab, true);
+    else if (text[at] == '\v') io.AddKeyEvent(down = ImGuiKey_DownArrow, true);
+    else io.AddInputCharacter((unsigned char)text[at]);
 }
 
 static bool save_png(const wchar_t *path, const uint8_t *bgra, UINT width, UINT height, UINT pitch) {
@@ -224,6 +248,7 @@ int main(int argc, char **argv) {
     fake_chat(otp::CK_PRIVATE, 2, 1, "Player2", "", 0xffffff, D, "sure, wait at the truck stop");
     fake_chat(otp::CK_SYSTEM, 0, 0, "", "", 0xffffff, D, "Unknown command /tp. /help lists the commands.");
     fake_chat(otp::CK_PLAYER, 7, 0, "Ziggy", "", 0xffffff, D, "\xc3\xa9t\xc3\xa9 \xe2\x82\xac 42 \xe2\x9c\x93");
+    fake_commands();
     static const char *const sample_lines[] = {"[core] init (build preview)",
                                                "[core] cmd: net status",
                                                "[core] net: joined as #3, 2 remote(s)",
@@ -244,6 +269,8 @@ int main(int argc, char **argv) {
     ui_ctx.ui_open = page != 8;
     ui_ctx.ui_mode = page == 8 ? OT_UI_CLOSED : page == 9 ? OT_UI_CHAT : OT_UI_PANEL;
 
+    std::string type = getenv("OT_PREVIEW_TYPE") ? getenv("OT_PREVIEW_TYPE") : "";
+    for (size_t at; (at = type.find('\\')) != std::string::npos && at + 1 < type.size();) type.replace(at, 2, type[at + 1] == 'v' ? "\v" : "\t");
     const int frames = 40;  // ~3 s: the list loads and the first ping round finishes
     for (int i = 0; i < frames; i++) {
         state.frame++;
@@ -253,6 +280,7 @@ int main(int argc, char **argv) {
         io.DeltaTime = 0.08f;
         io.AddMousePosEvent(mouse_x, mouse_y);
         if (i == 10 && wheel) io.AddMouseWheelEvent(0, -wheel);
+        if (!type.empty()) type_key(type.c_str(), i);
         ImGui_ImplDX11_NewFrame();
         ImGui::NewFrame();
         // a stand-in for the game behind the panel
