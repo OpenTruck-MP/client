@@ -303,9 +303,38 @@ def test_srv():
     check("127.0.0.1:42870" in got[4] and "SRV" not in got[4], "an address in the LAN isn't looked up", got[4])
 
 
+def test_moved():
+    def record(*ports):
+        with open(os.path.join(folder, "home"), "w") as f:
+            f.write("\n".join("%d %d localhost" % (i * 10, port) for i, port in enumerate(ports)))
+    def go(seconds=2.0, *more):
+        return join(0, "max", seconds, *more, host="play.example.test", records="home")
+    a, b = start(43234, "d1"), start(43239, "d2")
+    record(43234)
+    first = go()
+    before = text("max.known")
+    check(first[0] and first[2] != "-", "a domain's server is known after joining it", first[4])
+    record(43239)
+    got = go()
+    check(not got[0] and got[3] and "43239 (SRV)" in got[4] and "another key" in got[4], "the domain leads to another server: the client stops", got[4])
+    check("joined from" not in text("d2/server.log") and text("max.known") == before, "it didn't log in there or take the new key")
+    record(43234)
+    got = go()
+    check(got[0] and got[2] == first[2], "back at the old server it just joins", got[4])
+    stop(a)
+    record(43234, 43239)
+    got = go(9)
+    check(not got[0] and got[3] and "joined from" not in text("d2/server.log"), "a backup in the record with another key is stopped too", got[4])
+    record(43239)
+    got = go(3, "trust")
+    check(got[0] and got[2] != first[2], "until the player says so", got[4])
+    check(text("max.known").count("play.example.test ") == 1, "the new key takes the place of the old one", text("max.known"))
+    stop(b)
+
+
 try:
     tests = [threading.Thread(target=t) for t in (test_known, test_old_server, test_between, test_lost, test_restart, test_password, test_password_old_login,
-                                              test_password_cheap, test_srv)]
+                                              test_password_cheap, test_srv, test_moved)]
     [t.start() for t in tests]
     [t.join() for t in tests]
 finally:
