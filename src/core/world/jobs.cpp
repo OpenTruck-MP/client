@@ -380,7 +380,8 @@ static const uint8_t OFFER_ROW_PROLOGUE[16] = {0x48, 0x89, 0x54, 0x24, 0x10,    
                                                0x48, 0x8d, 0xac, 0x24, 0xa8, 0xee, 0xff, 0xff};  // lea rbp, [rsp-1158h]
 constexpr size_t CARGO_NAME = 0x10;
 constexpr int ROW_OFFER = 1, ROW_3 = 3;  // row[1] = the offer; we only tag rows whose row[3] is 0 (as tested; meaning unknown)
-static const char ROW_TAG[] = "<color value=FF33DD33>[SERVER JOB] ";  // green either way round (R == B)
+static const char ROW_COLOR[] = "<color value=FF33DD33>";  // green either way round (R == B)
+static uint32_t offer_pay(void *offer);                  // what the server pays on top, 0 = nothing
 constexpr int MARK_MAX = 32;
 static void *g_marked[MARK_MAX];
 static inline_hook g_row_hook;
@@ -414,7 +415,9 @@ static void row_detour(void *arg1, void *arg2, int64_t *row) {
             uint8_t *cargo = *(uint8_t **)(offer + OF_CARGO);
             const char *original = cargo ? *(const char **)(cargo + CARGO_NAME + STR_DATA) : nullptr;
             if (original) {
-                int len = snprintf(tagged, sizeof tagged, "%s%s", ROW_TAG, original);
+                char pays[32] = "";
+                if (uint32_t pay = offer_pay(offer)) snprintf(pays, sizeof pays, ", +%u", pay);
+                int len = snprintf(tagged, sizeof tagged, "%s[SERVER JOB%s] %s", ROW_COLOR, pays, original);
                 if (len > 0 && len < (int)sizeof tagged) {
                     name = cargo + CARGO_NAME;
                     saved_data = *(uint64_t *)(name + STR_DATA);
@@ -539,6 +542,11 @@ struct server_job {
     uint8_t *offer;  // applied offer, null until then
 };
 static server_job g_server_jobs[SERVER_JOB_MAX];
+static uint32_t offer_pay(void *offer) {
+    for (auto &job : g_server_jobs)
+        if (job.used && job.offer == offer) return job.msg.pay;
+    return 0;
+}
 
 static void unmark_offer(void *offer) {
     for (int i = 0; i < MARK_MAX; i++)

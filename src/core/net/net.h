@@ -168,6 +168,7 @@ struct job_msg {
     uint64_t src_company, src_city, dst_company, dst_city, cargo;  // SCS tokens
     uint16_t hours;
     uint8_t urgency;
+    uint32_t pay;  // what the server pays on top, 0 = nothing
 };
 struct job_handlers {
     void (*post)(const job_msg &msg);
@@ -175,6 +176,10 @@ struct job_handlers {
     void (*list)(const uint32_t *ids, int count);  // all there are (JOB_LIST)
 };
 void set_job_handlers(const job_handlers *handlers);  // nullptr = none (core unload)
+// Job reports and p:setGps (world/job_events.cpp): JOB_REPORT_ACK and GPS_SET bodies go to the handler (from poll(), game thread).
+typedef void (*job_event_handler)(uint8_t type, const uint8_t *body, int body_len);
+void set_job_event_handler(job_event_handler handler);  // nullptr = none (core unload)
+bool send_job_report(const void *body, int body_len);   // false: not joined, or the server doesn't take them
 
 // CLIENT_UPDATE (docs/04 "Client update"): the server admin wants this client updated now. build = the build id the server
 // named, "" = whatever is published. Called from poll() on the game thread; every copy the server sends (it sends 3).

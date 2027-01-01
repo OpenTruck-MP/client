@@ -5,6 +5,13 @@
 
 #define OT_API_VERSION 1
 
+struct ot_job {             // names as the SDK gives them, cut to a token's 12 characters
+    int32_t on;             // 0 = no job
+    char cargo[16], src_company[16], src_city[16], dst_company[16], dst_city[16];
+    float km;               // planned
+    int64_t income;
+    int32_t loaded;         // the cargo is on the trailer
+};
 struct ot_state {
     uint32_t size;          // sizeof(ot_state)
     int32_t paused;         // telemetry paused (menu, loading)
@@ -28,6 +35,13 @@ struct ot_state {
     // ---- added 2026-12-29 (finished jobs, net/stats.h): the SDK's job.delivered event ----
     uint32_t jobs_delivered;  // +1 per delivery since the plugin started
     float job_km;             // how far the last one was
+    // ---- added 2027-01-01 (job reports, world/job_events.cpp): the SDK's job configuration and job.cancelled ----
+    uint32_t job_changes;     // +1 when the next ones change
+    ot_job job;               // the job the player is on
+    ot_job last_job;          // the last one they were on: what a delivery or cancellation is about
+    uint32_t jobs_cancelled;  // +1 per cancelled job since the plugin started
+    int64_t job_money;        // of the last delivery (what the game paid) or cancellation (the penalty)
+    float job_damage;         // the cargo's, last delivery, 0..1
 };
 // Does this host's ot_state include `field`? (The core may be newer than the plugin dll.)
 #define OT_STATE_HAS(s, field) ((s)->size >= offsetof(ot_state, field) + sizeof(((ot_state *)0)->field))

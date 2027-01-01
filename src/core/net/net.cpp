@@ -505,8 +505,16 @@ static void on_job_post(const uint8_t *body, int body_len) {
         g_log("[net] job %u: invalid token or urgency; ignored", job.id);
         return;
     }
-    job_msg msg = {job.id, job.src_company, job.src_city, job.dst_company, job.dst_city, job.cargo, job.hours, job.urgency};
+    job_msg msg = {job.id, job.src_company, job.src_city, job.dst_company, job.dst_city, job.cargo, job.hours, job.urgency, 0};
+    if (body_len >= (int)sizeof job + 4) memcpy(&msg.pay, body + sizeof job, 4);
     g_job_handlers.post(msg);
+}
+static job_event_handler g_job_event_handler;
+void set_job_event_handler(job_event_handler handler) { g_job_event_handler = handler; }
+bool send_job_report(const void *body, int body_len) {
+    if (!g_my_id || !(g_server_features & otp::FT_JOBS)) return false;
+    send_msg(otp::JOB_REPORT, body, body_len);
+    return true;
 }
 
 // ---- server raycasts (RAYCAST, docs/18 "Raycast"): answered on the game thread (poll runs in the frame) ----
@@ -1635,6 +1643,10 @@ void poll(double now) {
                 memcpy(&id, body, 4);
                 g_job_handlers.remove(id);
             }
+            break;
+        case otp::JOB_REPORT_ACK:
+        case otp::GPS_SET:
+            if (g_my_id && g_job_event_handler) g_job_event_handler(header.type, body, body_len);
             break;
         case otp::TRAFFIC_CREATE: on_traffic_create(header.player, body, body_len); break;
         case otp::TRAFFIC_STATE: on_traffic_state(header.player, body, body_len); break;

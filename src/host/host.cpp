@@ -1093,9 +1093,44 @@ SCSAPI_VOID on_gear(const scs_string_t, const scs_u32_t, const scs_value_t *cons
 }
 // Truck / first trailer configuration: the wheel spread (and the trailer's kingpin) for the size estimate the server's contact
 // events use. Sent on load, on a truck change and on (un)coupling; an empty attribute list = no such vehicle.
+// The job the player is on, no attributes = none.
+static void on_job_configuration(const scs_telemetry_configuration_t *config) {
+    ot_job job = {};
+    const struct {
+        const char *name;
+        char *out;
+    } texts[] = {{SCS_TELEMETRY_CONFIG_ATTRIBUTE_cargo_id, job.cargo},
+                 {SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_company_id, job.src_company},
+                 {SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_city_id, job.src_city},
+                 {SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_company_id, job.dst_company},
+                 {SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_city_id, job.dst_city}};
+    for (const scs_named_value_t *a = config->attributes; a && a->name; a++) {
+        if (a->value.type == SCS_VALUE_TYPE_string && a->value.value_string.value)
+            for (auto &text : texts)
+                if (!strcmp(a->name, text.name)) snprintf(text.out, 13, "%s", a->value.value_string.value);
+        if (!strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_income) && a->value.type == SCS_VALUE_TYPE_u64) job.income = (int64_t)a->value.value_u64.value;
+        if (!strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_planned_distance_km) && a->value.type == SCS_VALUE_TYPE_u32)
+            job.km = (float)a->value.value_u32.value;
+        if (!strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_is_cargo_loaded) && a->value.type == SCS_VALUE_TYPE_bool) job.loaded = a->value.value_bool.value != 0;
+    }
+    job.on = job.cargo[0] && job.dst_city[0];
+    if (!job.on) job = {};
+    if (!memcmp(&job, &g_state.job, sizeof job)) return;
+    g_state.job = job;
+    if (job.on) g_state.last_job = job;
+    g_state.job_changes++;
+    if (job.on)
+        host_log("[host] job: %s, %s.%s -> %s.%s, %.0f km%s", job.cargo, job.src_company, job.src_city, job.dst_company, job.dst_city, job.km,
+                 job.loaded ? ", loaded" : "");
+    else host_log("[host] job: none");
+}
 SCSAPI_VOID on_configuration(const scs_event_t, const void *const event_info, const scs_context_t) {
     const scs_telemetry_configuration_t *config = (const scs_telemetry_configuration_t *)event_info;
     if (!config || !config->id) return;
+    if (!strcmp(config->id, SCS_TELEMETRY_CONFIG_job)) {
+        on_job_configuration(config);
+        return;
+    }
     bool truck = !strcmp(config->id, SCS_TELEMETRY_CONFIG_truck);
     if (!truck && strcmp(config->id, SCS_TELEMETRY_CONFIG_trailer)) return;  // "trailer" = trailer.0
     int wheels = 0;
@@ -1124,14 +1159,27 @@ SCSAPI_VOID on_configuration(const scs_event_t, const void *const event_info, co
              truck ? "" : (wheels ? "" : " (no trailer)"));
 }
 
-// A delivered job, for the job count on the website (core/net/stats.h). The game sends this for its own jobs and ours.
+// A delivered job, for the job count on the website (core/net/stats.h), and a cancelled one. Both also go to the server (world/job_events.cpp). The game sends this for its own jobs and ours.
 SCSAPI_VOID on_gameplay(const scs_event_t, const void *const event_info, const scs_context_t) {
     const scs_telemetry_gameplay_event_t *event = (const scs_telemetry_gameplay_event_t *)event_info;
-    if (!event || !event->id || strcmp(event->id, SCS_TELEMETRY_GAMEPLAY_EVENT_job_delivered)) return;
-    g_state.job_km = 0;
-    for (const scs_named_value_t *a = event->attributes; a && a->name; a++)
-        if (!strcmp(a->name, SCS_TELEMETRY_GAMEPLAY_EVENT_ATTRIBUTE_distance_km) && a->value.type == SCS_VALUE_TYPE_float)
-            g_state.job_km = a->value.value_float.value;
+    if (!event || !event->id) return;
+    bool delivered = !strcmp(event->id, SCS_TELEMETRY_GAMEPLAY_EVENT_job_delivered);
+    if (!delivered && strcmp(event->id, SCS_TELEMETRY_GAMEPLAY_EVENT_job_cancelled)) return;
+    if (delivered) g_state.job_km = 0;
+    g_state.job_money = 0;
+    g_state.job_damage = 0;
+    const char *money = delivered ? SCS_TELEMETRY_GAMEPLAY_EVENT_ATTRIBUTE_revenue : SCS_TELEMETRY_GAMEPLAY_EVENT_ATTRIBUTE_cancel_penalty;
+    for (const scs_named_value_t *a = event->attributes; a && a->name; a++) {
+        if (!strcmp(a->name, money) && a->value.type == SCS_VALUE_TYPE_s64) g_state.job_money = a->value.value_s64.value;
+        if (a->value.type != SCS_VALUE_TYPE_float) continue;
+        if (!strcmp(a->name, SCS_TELEMETRY_GAMEPLAY_EVENT_ATTRIBUTE_distance_km)) g_state.job_km = a->value.value_float.value;
+        if (!strcmp(a->name, SCS_TELEMETRY_GAMEPLAY_EVENT_ATTRIBUTE_cargo_damage)) g_state.job_damage = a->value.value_float.value;
+    }
+    if (!delivered) {
+        g_state.jobs_cancelled++;
+        host_log("[host] job cancelled");
+        return;
+    }
     g_state.jobs_delivered++;
     host_log("[host] job delivered, %.0f km", g_state.job_km);
 }
