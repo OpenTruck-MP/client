@@ -63,6 +63,8 @@ int traffic_recv_positions(uint16_t *owners, double (*pos)[3], int max);  // eve
 // traffic_cleanup.cpp: stuck / crashed / overlapping own cars removed out of view (docs/09 "Jam backstop")
 void traffic_cleanup_frame(const ot_state *s, bool active);  // active: joined with our own traffic running
 void traffic_cleanup_cmd(const char *args);   // `traffic cleanup [on|off]`
+// handover: our own list is full, drop the own car farthest from every player (over 200 m, and farther than the incoming one)
+bool traffic_make_room(const double incoming[3], double now);
 enum cleanup_rule { CR_MOVING, CR_QUEUED, CR_STUCK, CR_CRASHED, CR_OVERLAP };  // QUEUED = still behind another car (no clock)
 enum cleanup_stage { CS_WAIT, CS_STRICT, CS_RELAXED, CS_FORCE };  // due: out of view / not ahead of a player / anyway
 struct cleanup_status {

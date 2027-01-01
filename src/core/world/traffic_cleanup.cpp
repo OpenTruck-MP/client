@@ -9,6 +9,7 @@
 // FORCE_AFTER_S past due it goes even in plain view (a pop beats a jam that never clears).
 // The car leaves with the game's own-car despawn (as the handover's old owner does); the sender sees it gone and sends
 // TRAFFIC_REMOVE. 2 Hz, at most one car per tick. `traffic cleanup [on|off]`. Game thread.
+// It also makes room for a car we take over when the game's own list is full (traffic_make_room).
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
@@ -40,6 +41,7 @@ struct tracked {
 static tracked g_cars[MAX_CARS];
 static bool g_enabled = true, g_active;
 static double g_next_tick, g_last_now;
+constexpr double ROOM_M = 200, ROOM_FRESH_S = 2;  // traffic_make_room: this far from every player
 static int g_removed_stuck, g_removed_crashed, g_removed_overlap;
 
 static tracked *track(const game_car &car, const double world[3], double now) {
@@ -85,6 +87,7 @@ struct viewers {
     bool have_camera;
     camera_view camera;
 };
+static viewers g_viewers;  // as of the last tick
 static void gather_viewers(const ot_state *s, viewers *v) {
     v->count = 0;
     uint16_t ids[64];
@@ -162,7 +165,7 @@ void traffic_cleanup_frame(const ot_state *s, bool active) {
     static double remote_pos[256][3];
     int remote_count = traffic_recv_positions(owners, remote_pos, 256);
     uint16_t me = net::my_id();
-    viewers v;
+    viewers &v = g_viewers;
     gather_viewers(s, &v);
 
     for (auto &t : g_cars) t.seen = false;
@@ -232,6 +235,27 @@ void traffic_cleanup_frame(const ot_state *s, bool active) {
     }
     for (auto &t : g_cars)
         if (t.used && !t.seen) t.used = false;
+}
+
+static double nearest_player(const double p[3]) {
+    double best = 1e18;
+    for (int i = 0; i < g_viewers.count; i++) best = fmin(best, hypot(p[0] - g_viewers.players[i][0], p[2] - g_viewers.players[i][2]));
+    return best;
+}
+bool traffic_make_room(const double incoming[3], double now) {
+    if (!g_active || !g_viewers.count || fabs(now - g_last_now) > ROOM_FRESH_S) return false;  // who is where isn't known
+    static game_car cars[MAX_CARS];
+    int count = traffic_read_cars(cars, MAX_CARS), best = -1;
+    double best_dist = fmax(ROOM_M, nearest_player(incoming));
+    for (int i = 0; i < count; i++) {
+        double w[3];
+        traffic_car_world(cars[i], w);
+        double dist = nearest_player(w);
+        if (cars[i].mode == 0 && dist > best_dist) best = i, best_dist = dist;
+    }
+    if (best < 0 || !traffic_own_despawn(cars[best].vehicle)) return false;
+    g_host->log("[traffic] handover: removed our car %u (%.0f m from every player) to make room, %d before", cars[best].id, best_dist, count);
+    return true;
 }
 
 bool traffic_cleanup_status(void *vehicle, uint32_t id, cleanup_status *out) {

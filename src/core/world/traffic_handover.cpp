@@ -55,6 +55,7 @@ static bool g_enabled = true;  // `traffic handover on|off`: TC_HANDOVER in our 
 static bool g_paused;
 static struct { uint8_t *car; uint32_t id; double at; } g_watch;  // the last adopted car: still ours a second later?
 static double g_now;
+static bool g_make_room = true;   // `traffic handover room on|off`
 static bool g_clear_lost = true;  // `traffic adopt fix on|off`
 static uint64_t g_taken, g_refused, g_given, g_renamed_seen;
 constexpr float LANE_SLACK = 3;  // metres a handed-over car may be past either end of its lane (else the lane is not its own)
@@ -125,7 +126,12 @@ static const char *adopt_guarded(int slot, const traffic_lane &ref, float dist, 
         // Before anything that can't be undone: a car activated but left off the own list is a zombie the game's traffic arrays
         // still point at, and it crashed the game later (call into a stale vtable, 2026-10-20). Nothing between here and own_push
         // adds to the own list.
-        if (!own_room(mgr)) return "own list full";
+        if (!own_room(mgr)) {
+            placement_t at;
+            memcpy(&at, car + CAR_PLACE, sizeof at);
+            double incoming[3] = {world_x(at), at.y, world_z(at)};
+            if (!g_make_room || !traffic_make_room(incoming, g_now) || !own_room(mgr)) return "own list full";
+        }
         // a pool car on a lane (`traffic ailane`) leaves it first: the activate attaches with no check, and a car listed on a
         // lane twice stays listed after its detach (docs/09 "Lane attachment for received cars")
         uint64_t before = *(uint64_t *)(car + CAR_STATUS);
@@ -473,8 +479,21 @@ static void adopt_info(const ot_state *s) {
     if (best) car_info("normal", best);
 }
 
+static void room_cmd(const ot_state *s, const char *args) {
+    if (!strcmp(args, "on") || !strcmp(args, "off")) g_make_room = !strcmp(args, "on");
+    if (!strcmp(args, "test")) {  // drop one as if the list was full
+        static game_car cars[MAX_CARS];
+        double here[3] = {s->x, s->y, s->z};
+        int before = traffic_read_cars(cars, MAX_CARS);
+        bool ok = traffic_make_room(here, s->time_s);
+        g_host->log("[traffic] handover room test: %s, own cars %d -> %d", ok ? "made room" : "no car to drop", before, traffic_read_cars(cars, MAX_CARS));
+    }
+    g_host->log("[traffic] handover: making room when our list is full is %s", g_make_room ? "on" : "off");
+}
+
 void traffic_handover_cmd(const ot_state *s, const char *args) {
-    if (!strncmp(args, "handover", 8)) {
+    if (!strncmp(args, "handover room", 13)) room_cmd(s, args[13] ? args + 14 : "");
+    else if (!strncmp(args, "handover", 8)) {
         if (!strcmp(args, "handover on") || !strcmp(args, "handover off")) g_enabled = !strcmp(args, "handover on");
         g_host->log("[traffic] handover %s: %llu cars taken, %llu offers refused, %llu given away, %llu renames seen", g_enabled ? "on" : "off",
                     (unsigned long long)g_taken, (unsigned long long)g_refused, (unsigned long long)g_given,
@@ -486,5 +505,5 @@ void traffic_handover_cmd(const ot_state *s, const char *args) {
         g_clear_lost = !strcmp(args, "adopt fix on");
         g_host->log("[traffic] adopt: clearing the lost-lane mark is %s", g_clear_lost ? "on" : "off");
     }
-    else g_host->log("[traffic] usage: traffic lane | traffic adopt test [lane]|info|fix on|off | traffic handover [on|off]");
+    else g_host->log("[traffic] usage: traffic lane | traffic adopt test [lane]|info|fix on|off | traffic handover [on|off] | traffic handover room [on|off|test]");
 }
