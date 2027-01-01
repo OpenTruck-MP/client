@@ -75,7 +75,7 @@ int main(int argc, char **argv) {
             } else if (packet[3] == otp::SECURE_AUTH && !in) {
                 otp::secure_identity identity;
                 in = secure::open_auth(master, both, body, body_len, &identity);
-                secure::start(master, both, body, body_len, true, &session);
+                secure::start(master, both, body, body_len, true, false, &session);  // like a server from before the encryption
                 uint8_t welcome[] = {20, 0, 0x88, 0x13, 32};
                 answer(otp::WELCOME, welcome, sizeof welcome, &session);
             } else if (packet[3] == otp::AUTH_PROOF) {

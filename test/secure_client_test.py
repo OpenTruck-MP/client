@@ -2,7 +2,7 @@
 
   python test/secure_client_test.py <secure_client.exe> <opentruck_server.exe> <server tools folder> [opentruck_server.exe from before the secure login]
 
-Uses ports 43220 to 43239. Prints PASS/FAIL per check, exit code = failures. About 35 s.
+Uses ports 43220 to 43244. Prints PASS/FAIL per check, exit code = failures. About 35 s.
 """
 import os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 
@@ -168,6 +168,42 @@ def test_between():
     Between(43224, 43222, noisy)
     got = join(43224, "dan", 6)
     check(got[0] and got[0] != 999 and got[1] == 1 and got[2] != "-", "fakes, changed packets and repeats all the time: one join, stays in", got[4])
+
+
+def test_encrypted():
+    start(43240, "x")
+    other = []
+    t = threading.Thread(target=lambda: other.append(join(43240, "pam", 6)))
+    t.start()
+    time.sleep(1)
+    down = []
+
+    def listen(packet, up):
+        if not up:
+            down.append(packet)
+        return [packet]
+    Between(43241, 43240, listen)
+    got = join(43241, "ned", 3)
+    t.join()
+    check(got[0] and "ENCRYPTED 1" in got[4] and "ENCRYPTED 1" in other[0][4], "a new server: the packets are encrypted", got[4])
+    kinds = {p[3] for p in down}
+    check(0x06 in kinds and len(down) > 20 and not any(b"secure" in p for p in down), "nobody on the way can read the other player's name", str(kinds))
+
+    def no_offer(packet, up):  # the client can't encrypt, says somebody on the way
+        if up and packet[3] == JOIN:
+            at = 12 + 7 + packet[18] + 1
+            return [packet[:at] + bytes([packet[at] & ~4]) + packet[at + 1:]]
+        return [packet]
+
+    def no_answer(packet, up):  # or the server can't
+        return [packet[:-1] + b"\0"] if not up and packet[3] == 0x44 else [packet]
+
+    def cut_answer(packet, up):
+        return [packet[:-1]] if not up and packet[3] == 0x44 else [packet]
+    for port, change in ((43242, no_offer), (43243, no_answer), (43244, cut_answer)):
+        Between(port, 43240, change)
+        got = join(port, "ned%d" % port, 4)
+        check(not got[0], "%s: somebody on the way turns the encryption off: no login" % change.__name__, got[4])
 
 
 def test_lost():
@@ -341,7 +377,7 @@ def test_moved():
 
 
 try:
-    tests = [threading.Thread(target=t) for t in (test_known, test_old_server, test_between, test_lost, test_restart, test_password, test_password_old_login,
+    tests = [threading.Thread(target=t) for t in (test_known, test_old_server, test_between, test_encrypted, test_lost, test_restart, test_password, test_password_old_login,
                                               test_password_cheap, test_srv, test_moved)]
     [t.start() for t in tests]
     [t.join() for t in tests]

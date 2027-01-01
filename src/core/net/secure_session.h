@@ -36,6 +36,7 @@ void on_old_welcome();              // a WELCOME without a seal although not old
 // The length without the seal, 0 = not from our server (or half of a SPLIT, *half). `packet` holds MAX_PACKET.
 int open(uint8_t *packet, int len, bool *half);
 bool sealed();                      // everything goes through seal() now
+bool encrypted();                   // and is encrypted. Servers from before that only protect packets against changes
 // Calls send(packet, len) once, or twice when it needs a SPLIT.
 void seal(const uint8_t *packet, int len, uint32_t *send_seq, void (*send)(const uint8_t *packet, int len));
 

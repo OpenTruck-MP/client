@@ -34,13 +34,14 @@ int main(int argc, char **argv) {
     int joins = 0;
     uint16_t id = 0;
     char server[33] = "";
+    bool encrypted = false;
     double next_state = 0;
     for (double end = now_s() + atof(argv[5]); now_s() < end; Sleep(5)) {
         net::poll(now_s());
         net::wants_password(&ask);
         if (net::my_id() && !id) joins++;
         id = net::my_id();
-        if (id) net::secure_with(server);
+        if (id) net::secure_with(server), encrypted = secure_session::encrypted();
         if (now_s() >= next_state) {
             next_state = now_s() + 0.05;
             net::pose pose = {};
@@ -54,6 +55,7 @@ int main(int argc, char **argv) {
         }
     }
     printf("RESULT id=%u joins=%d server=%s stopped=%d\n", id, joins, server[0] ? server : "-", stopped);
+    printf("ENCRYPTED %d\n", encrypted);
     printf("PASSWORD %u %s\n", ask.seq, ask.text);
     net::disconnect(true);
     return 0;

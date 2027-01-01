@@ -840,7 +840,7 @@ static void send_join(double now) {
     if (g_have_key) {
         int tail = secure_session::join_tail(body + len + 1);
         if (tail) {
-            body[len] = otp::JF_SECURE | otp::JF_PASSWORD;
+            body[len] = otp::JF_SECURE | otp::JF_PASSWORD | otp::JF_ENCRYPT;
             len += 1 + tail;
             secure_session::joined_with(body, len);
         }
@@ -1458,7 +1458,8 @@ void poll(double now) {
                 g_server_state_hz = 0;
                 for (auto &pending : g_prop_requests) pending.request = 0;
                 char id[33];
-                g_log("[net] joined as player %u (%s%s)", header.player, secure_with(id) ? "secure login, server key " : "old login", id);
+                const char *how = !secure_with(id) ? "old login" : secure_session::encrypted() ? "secure login, encrypted, server key " : "secure login, server key ";
+                g_log("[net] joined as player %u (%s%s)", header.player, how, id);
                 g_welcome_time = now;
                 g_recovery_state = 0;
                 g_recovery_tries = 0;

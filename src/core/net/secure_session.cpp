@@ -28,7 +28,7 @@ static std::vector<known_server> g_known;
 static std::vector<std::string> g_old;  // addresses where the player is fine with the old login
 static std::string g_address;
 
-static bool g_have_keys, g_have_master, g_sealed;
+static bool g_have_keys, g_have_master, g_sealed, g_encrypt;  // g_encrypt: the server's hello says so
 static uint8_t g_secret[32], g_public[32], g_cookie[otp::COOKIE_SIZE];
 static uint8_t g_join[otp::MAX_PACKET];
 static int g_join_len;
@@ -145,7 +145,7 @@ static uint8_t g_both[secure::HASH];  // the transcript of the session we're in
 static void finish(const uint8_t master[secure::HASH], const uint8_t both[secure::HASH], const uint8_t proof[otp::AUTH_PASSWORD_SIZE],
                    const uint8_t secret_key[64], const uint8_t public_key[32], const uint8_t **auth_out, int *auth_len) {
     secure::make_auth(master, both, secret_key, public_key, proof, g_auth);
-    secure::start(master, both, g_auth, sizeof g_auth, false, &g_session);
+    secure::start(master, both, g_auth, sizeof g_auth, false, g_encrypt, &g_session);
     crypto_wipe(g_secret, sizeof g_secret);
     memcpy(g_both, both, sizeof g_both);
     g_have_master = g_have_server_key = true;
@@ -174,6 +174,7 @@ bool on_hello(const uint8_t *body, int body_len, const uint8_t secret_key[64], c
     bool ok = secure::shared_secret(g_secret, g_public, hello.session_key, false, both, master);
     std::string text;
     if (ok) memcpy(g_server_key, hello.server_key, 32);
+    g_encrypt = secure::hello_encrypts(body, body_len);
     if (ok && hello.password_kb && server_password::get(g_address, &text)) {
         // This server can try out passwords on our proof, so nothing faster than MIN_KB. And nothing the game has no memory for
         ok = hello.password_kb >= password::MIN_KB && hello.password_kb <= password::MAX_KB && hello.password_passes &&
@@ -229,6 +230,7 @@ int open(uint8_t *packet, int len, bool *half) {
     return len;
 }
 bool sealed() { return g_sealed; }
+bool encrypted() { return g_sealed && g_session.encrypted; }
 void seal(const uint8_t *packet, int len, uint32_t *send_seq, void (*send)(const uint8_t *packet, int len)) {
     uint8_t parts[otp::MAX_SPLIT][otp::MAX_PACKET];
     int sizes[otp::MAX_SPLIT] = {len}, count = 1;
