@@ -20,6 +20,7 @@
 #include <math.h>
 
 #include "traffic.h"
+#include "traffic_cars.h"
 #include "../core_internal.h"
 #include "../net/net.h"
 
@@ -29,7 +30,8 @@ constexpr uint64_t TRAFFIC_MGR_PTR = 0x1436b8dc0, FN_CAR_ACTIVATE = 0x140922df0,
                    FN_LANE_DECODE = 0x140981010, FN_OWN_DESPAWN = 0x14056bb80, VT_TRAFFIC_CAR = 0x1422da610;
 // traffic_ai_vehicle_t
 constexpr car_off CAR_PLACE{0x28}, CAR_TYPE{0x70}, CAR_LANE{0x88}, CAR_LANE_DIST{0x90}, CAR_MODEL{0x210}, CAR_BODY{0x238},
-                 CAR_VIS{0x248}, CAR_NETOBJ{0x250}, CAR_388{0x388}, CAR_MODE{0x389}, CAR_SPEED{0x434}, CAR_ACCEL{0x438};
+                 CAR_VIS{0x248}, CAR_NETOBJ{0x250}, CAR_388{0x388}, CAR_MODE{0x389}, CAR_SPEED{0x434}, CAR_ACCEL{0x438}, CAR_STATUS{0x4b8};
+constexpr uint64_t CAR_LOST_LANE = 0x1000000;  // in CAR_STATUS: the game removes an own car that has it (docs/09 "Handover")
 constexpr size_t VIS_NETOBJ = 0x08, MODEL_FLAGS = 0x1b8;
 constexpr uint32_t MODEL_BUILT = 0xe0000;
 // lane object: vt+0x10 = still valid, +0x70 = length (m)
@@ -51,7 +53,9 @@ static uint8_t *traffic_mgr() { return *(uint8_t **)game_addr(TRAFFIC_MGR_PTR); 
 static uint8_t *g_adopted;  // the last adopted car (`traffic adopt info`)
 static bool g_enabled = true;  // `traffic handover on|off`: TC_HANDOVER in our caps, offers taken
 static bool g_paused;
+static struct { uint8_t *car; uint32_t id; double at; } g_watch;  // the last adopted car: still ours a second later?
 static double g_now;
+static bool g_clear_lost = true;  // `traffic adopt fix on|off`
 static uint64_t g_taken, g_refused, g_given, g_renamed_seen;
 constexpr float LANE_SLACK = 3;  // metres a handed-over car may be past either end of its lane (else the lane is not its own)
 
@@ -124,7 +128,9 @@ static const char *adopt_guarded(int slot, const traffic_lane &ref, float dist, 
         if (!own_room(mgr)) return "own list full";
         // a pool car on a lane (`traffic ailane`) leaves it first: the activate attaches with no check, and a car listed on a
         // lane twice stays listed after its detach (docs/09 "Lane attachment for received cars")
+        uint64_t before = *(uint64_t *)(car + CAR_STATUS);
         if (const char *why = traffic_ai_lane_release(slot)) return why;
+        uint64_t released = *(uint64_t *)(car + CAR_STATUS);
         bool pending = list_remove(mgr + MGR_PENDING, car);
         if (!pending && !list_remove(mgr + MGR_REMOTE, car)) return "car on neither the pending nor the remote list";
         uint8_t *tnet[3];
@@ -134,6 +140,8 @@ static const char *adopt_guarded(int slot, const traffic_lane &ref, float dist, 
         *(float *)(netobj + NETOBJ_SPEED) = speed;  // the pose fields already hold the car's pose (we write them every frame)
         uint32_t id = (*(uint32_t *)(mgr + MGR_NEXT_ID))++;
         game_fn<void(void *, void *, float, uint32_t)>(FN_CAR_ACTIVATE)(car, lane, dist, id);
+        uint64_t activated = *(uint64_t *)(car + CAR_STATUS);
+        if (g_clear_lost && *(uint8_t **)(car + CAR_LANE) == lane) *(uint64_t *)(car + CAR_STATUS) &= ~CAR_LOST_LANE;  // leaving the lane set it, the activate doesn't clear it
         step = "unlink";
         *(void **)(car + CAR_NETOBJ) = nullptr;
         *(void **)(car + CAR_VIS + VIS_NETOBJ) = nullptr;
@@ -158,8 +166,10 @@ static const char *adopt_guarded(int slot, const traffic_lane &ref, float dist, 
         step = "netobj";
         vcall<void *>(netobj, V_DESTROY, 1u);  // frees only its own +0x78 member (docs/09); the car no longer points at it
         g_adopted = car;
-        g_host->log("[traffic] adopt: car %p is ours: id %u, lane %llx/%u kind %u at %.1f of %.1f m (%s list), speed %.1f m/s", car, id,
-                    (unsigned long long)ref.item, ref.lane, ref.kind, dist, length, pending ? "pending" : "remote", speed);
+        g_host->log("[traffic] adopt: car %p is ours: id %u, lane %llx/%u kind %u at %.1f of %.1f m (%s list), speed %.1f m/s, status %llx > %llx > %llx", car, id,
+                    (unsigned long long)ref.item, ref.lane, ref.kind, dist, length, pending ? "pending" : "remote", speed,
+                    (unsigned long long)before, (unsigned long long)released, (unsigned long long)activated);
+        g_watch = {car, id, g_now + 1};
         return nullptr;
     } __except (fault_filter(GetExceptionInformation())) {
         static char msg[160];
@@ -205,14 +215,14 @@ static void lane_check(const ot_state *s) {
 
 // ---- `traffic adopt test`: replace the nearest own car by a pool car and adopt it with the original's lane ----
 static struct {
-    bool active;
+    bool active, on_lane;
     int slot;
     traffic_lane lane;
     float dist, speed;
     double started;
 } g_test;
 
-static void start_test(const ot_state *s) {
+static void start_test(const ot_state *s, bool on_lane) {
     if (g_test.active) {
         g_host->log("[traffic] adopt: a test is running");
         return;
@@ -271,7 +281,7 @@ static void start_test(const ot_state *s) {
         g_host->log("[traffic] adopt: FAULT despawning the original; pool car stays");
         return;
     }
-    g_test = {true, slot, g_test.lane, g_test.dist, speed > 0 && speed < 60 ? speed : 0, s->time_s};
+    g_test = {true, on_lane, slot, g_test.lane, g_test.dist, speed > 0 && speed < 60 ? speed : 0, s->time_s};
     g_host->log("[traffic] adopt: replaced car %p (%s, %.0f m away, %.1f m/s) by pool slot %d; adopting it once it is up", best, chain, best_d,
                 g_test.speed, slot);
 }
@@ -396,6 +406,14 @@ void traffic_handover_frame(const ot_state *s) {
     g_now = s->time_s;
     g_paused = s->paused != 0;
     net::set_traffic_caps((uint8_t)(otp::TC_SHARED | (g_enabled ? otp::TC_HANDOVER | otp::TC_HANDOVER_PAUSE : 0)));
+    if (g_watch.car && g_now >= g_watch.at) {
+        static game_car cars[MAX_CARS];
+        int count = traffic_read_cars(cars, MAX_CARS);
+        bool there = false;
+        for (int i = 0; i < count && !there; i++) there = cars[i].vehicle == g_watch.car && cars[i].id == g_watch.id;
+        g_host->log("[traffic] adopt: a second later car %p (id %u) is %s", g_watch.car, g_watch.id, there ? "still ours" : "GONE, the game removed it");
+        g_watch.car = nullptr;
+    }
     if (!g_test.active) return;
     uint8_t *car, *netobj, *mgr;
     if (!traffic_ai_alive(g_test.slot)) {
@@ -409,6 +427,10 @@ void traffic_handover_frame(const ot_state *s) {
             g_test.active = false;
         }
         return;
+    }
+    if (g_test.on_lane) {  // as a received car: on the owner's lane first
+        traffic_ai_set_lane(g_test.slot, &g_test.lane, g_test.dist, g_test.speed);
+        if (!traffic_ai_lane_attached(g_test.slot) && s->time_s - g_test.started < 5) return;
     }
     g_test.active = false;
     const char *err = adopt_guarded(g_test.slot, g_test.lane, g_test.dist, g_test.speed);
@@ -459,6 +481,10 @@ void traffic_handover_cmd(const ot_state *s, const char *args) {
                     (unsigned long long)g_renamed_seen);
     } else if (!strcmp(args, "adopt info")) adopt_info(s);
     else if (!strcmp(args, "lane")) lane_check(s);
-    else if (!strcmp(args, "adopt test")) start_test(s);
-    else g_host->log("[traffic] usage: traffic lane | traffic adopt test|info | traffic handover [on|off]");
+    else if (!strcmp(args, "adopt test") || !strcmp(args, "adopt test lane")) start_test(s, !strcmp(args, "adopt test lane"));
+    else if (!strcmp(args, "adopt fix on") || !strcmp(args, "adopt fix off")) {
+        g_clear_lost = !strcmp(args, "adopt fix on");
+        g_host->log("[traffic] adopt: clearing the lost-lane mark is %s", g_clear_lost ? "on" : "off");
+    }
+    else g_host->log("[traffic] usage: traffic lane | traffic adopt test [lane]|info|fix on|off | traffic handover [on|off]");
 }
