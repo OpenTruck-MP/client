@@ -603,6 +603,7 @@ void set_traffic_handlers(const traffic_handlers *handlers) { g_traffic_handlers
 static int g_server_traffic_mode = -1;  // TRAFFIC_OWNER byte 2 (otp::TM_*), -1 = not sent by this server
 static int g_server_remote_mode = -1;   // TRAFFIC_OWNER byte 3 (otp::RMODE_*), -1 = not sent by this server
 static bool g_traffic_shared;           // TRAFFIC_OWNER byte 6 has otp::TF_SHARED
+static bool g_traffic_handover_pause;   // and otp::TF_HANDOVER_PAUSE
 // The own-car count each traffic sender puts after its TRAFFIC_STATE cars (newer owners), for the spawn tie-break
 struct owner_cars {
     uint16_t player;
@@ -612,6 +613,7 @@ struct owner_cars {
 static owner_cars g_owner_cars[32];
 uint16_t traffic_owner() { return g_my_id ? g_traffic_owner : 0; }
 bool traffic_shared() { return g_my_id && g_traffic_shared; }
+bool traffic_handover_pause() { return traffic_shared() && g_traffic_handover_pause; }
 int traffic_sender_cars(uint16_t player, double now) {
     for (const auto &entry : g_owner_cars)
         if (entry.player == player && player && now - entry.at < 5) return entry.cars;
@@ -1459,7 +1461,7 @@ void poll(double now) {
             g_join_tries = 0;
             g_last_error[0] = 0;
             if (g_my_id != header.player) {
-                g_traffic_shared = false;
+                g_traffic_shared = g_traffic_handover_pause = false;
                 g_server_traffic_mode = g_server_remote_mode = -1;  // until this server's TRAFFIC_OWNER says otherwise
                 g_ghost_owned = false;                             // and its GHOST
                 g_server_state_hz = 0;
@@ -1676,6 +1678,7 @@ void poll(double now) {
                 g_server_traffic_mode = body_len >= 3 ? body[2] : -1;
                 g_server_remote_mode = body_len >= 4 ? body[3] : -1;
                 g_traffic_shared = body_len >= 7 && (body[6] & otp::TF_SHARED);
+                g_traffic_handover_pause = body_len >= 7 && (body[6] & otp::TF_HANDOVER_PAUSE);
                 // TC_SHARED: we keep a clock per owner (traffic_recv.cpp), send us everyone's cars; TC_HANDOVER: set_traffic_caps
                 send_msg(otp::TRAFFIC_OWNER, &g_traffic_caps, 1);
                 send_msg(otp::MAP_SHARE, &g_map_share, 1);

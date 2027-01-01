@@ -136,6 +136,7 @@ struct traffic_handlers {
 void set_traffic_handlers(const traffic_handlers *handlers);  // nullptr = none (core unload)
 uint16_t traffic_owner();                              // last TRAFFIC_OWNER (0 = none or not heard yet)
 bool traffic_shared();                                 // server --traffic shared: every player sends its own cars
+bool traffic_handover_pause();                         // server --handover-pause: others take our cars while we're paused
 int traffic_sender_cars(uint16_t player, double now);  // that player's own AI car count (from its TRAFFIC_STATE), -1 unknown
 int server_traffic_mode();                             // the joined server's otp::TM_* setting; -1 = none / not joined
 int server_state_hz();                                // the joined server's STATE rate (WELCOME / TRAFFIC_OWNER); 0 = none

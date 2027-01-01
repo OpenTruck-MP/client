@@ -2,7 +2,8 @@
 // traffic owner, or (--traffic shared) whenever our own traffic runs. CREATE (paths + the game's spawn spec) on first sight and
 // every 5 s, STATE at 10 Hz, REMOVE when a car leaves the range; under shared also TRAFFIC_LANE at 2 Hz (where each car is on
 // the road, for the handover, traffic_handover.cpp), and the two handover ends: an adopted car is registered at once
-// (traffic_send_adopted), and a car another player took over is destroyed here (traffic_send_release). Game thread.
+// (traffic_send_adopted), and a car another player took over is destroyed here (traffic_send_release). With --handover-pause we go
+// on sending while paused (the cars stand still, with the speed they had), and destroy what was taken once we unpause. Game thread.
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
@@ -93,6 +94,10 @@ static bool send_wanted() { return g_send_cmd >= 0 ? g_send_cmd == 1 : net::traf
 static bool g_was_owner, g_cleared;  // g_was_owner: we were sending last frame
 static double g_next_state, g_next_creates;
 static int g_lane_tick;
+static bool g_paused;
+// Cars another player took while we were paused: the game isn't asked to despawn while its world stands still
+static struct { void *vehicle; uint32_t game_id; } g_taken[MAX_CARS];
+static int g_taken_count;
 
 static sent_car *find_sent(void *vehicle, uint32_t id) {
     for (auto &sent : g_sent)
@@ -209,7 +214,7 @@ static void send_trailers(uint32_t time_ms, const sent_car *const *cars, int cou
 }
 
 static void owner_frame(double now) {
-    double stamp = traffic_sim_now(now);  // the positions are those of the last physics step
+    double stamp = g_paused ? now : traffic_sim_now(now);  // the positions are those of the last physics step
     uint16_t ids[64];
     int remote_count = net::remotes(ids, 64);
     double remote_pos[64][3];
@@ -258,7 +263,7 @@ static void owner_frame(double now) {
             if (dist_sq < nearest) nearest = dist_sq;
         }
         nearest = sqrt(nearest);
-        if (!sent && nearest > SEND_RANGE) continue;
+        if (!sent && (g_paused || nearest > SEND_RANGE)) continue;  // paused: what isn't sent any more was taken or given up
         if (sent && nearest > KEEP_RANGE) continue;  // left the range: removed below (not seen)
         if (!sent) {
             if (!(sent = add_sent(car, world, stamp))) continue;
@@ -269,7 +274,9 @@ static void owner_frame(double now) {
         sent->seen = true;
         sent->crashed = crashed;
         double dt = stamp - sent->time;
-        if (dt > 0.05) {
+        if (g_paused) {
+            sent->time = stamp;  // keeps its speed, who takes it over goes on with that
+        } else if (dt > 0.05) {
             double dx = world[0] - sent->world[0], dy = world[1] - sent->world[1], dz = world[2] - sent->world[2];
             float speed = (float)(sqrt(dx * dx + dy * dy + dz * dz) / dt);
             sent->speed = speed > 120 ? sent->speed : speed;  // a jump (re-placed car) keeps the old speed
@@ -320,8 +327,27 @@ void traffic_send_trace(trace_car_row row) {
     }
 }
 
+// Our copy of a car, if it's still the same one on our own list (a despawned car's pointer can be reused)
+static bool destroy_own(void *vehicle, uint32_t game_id, bool *alive) {
+    static game_car cars[MAX_CARS];
+    int count = traffic_read_cars(cars, MAX_CARS);
+    *alive = false;
+    for (int i = 0; i < count && !*alive; i++) *alive = cars[i].vehicle == vehicle && cars[i].id == game_id && cars[i].mode == 0;
+    return *alive && traffic_own_despawn(vehicle);
+}
+static void destroy_taken() {
+    if (!g_taken_count) return;
+    int destroyed = 0;
+    bool alive;
+    for (int i = 0; i < g_taken_count; i++) destroyed += destroy_own(g_taken[i].vehicle, g_taken[i].game_id, &alive);
+    g_host->log("[traffic] handover: unpaused; destroyed %d of our %d cars that others took", destroyed, g_taken_count);
+    g_taken_count = 0;
+}
+
 // ---- entry points ----
 void traffic_send_frame(const ot_state *s, bool joined, bool own_traffic) {
+    g_paused = s->paused != 0;
+    if (!g_paused) destroy_taken();
     // We send our cars as the single traffic owner, or under --traffic shared whenever our own traffic runs
     bool shared = net::traffic_shared();
     bool owner = joined && send_wanted() && (shared ? own_traffic : net::traffic_owner() == net::my_id());
@@ -334,7 +360,8 @@ void traffic_send_frame(const ot_state *s, bool joined, bool own_traffic) {
         forget_sent(shared && joined);  // single owner: the server already told everyone
     }
     g_was_owner = owner;
-    if (owner && !s->paused && s->time_s >= g_next_state) {
+    bool sends = !g_paused || (net::traffic_handover_pause() && traffic_handover_enabled());
+    if (owner && sends && s->time_s >= g_next_state) {
         g_next_state += STATE_PERIOD;  // (from now would add a frame to every gap)
         if (g_next_state <= s->time_s || g_next_state > s->time_s + STATE_PERIOD) g_next_state = s->time_s + STATE_PERIOD;
         if (!g_cleared) {  // a reloaded core: start clean
@@ -364,17 +391,27 @@ bool traffic_send_release(uint32_t net_id) {
     for (auto &entry : g_sent)
         if (entry.used && entry.net_id == net_id) sent = &entry;
     if (!sent) return false;
-    // Still the same car on our own list? (a despawned car's pointer can be reused)
-    static game_car cars[MAX_CARS];
-    int count = traffic_read_cars(cars, MAX_CARS);
-    bool alive = false;
-    for (int i = 0; i < count && !alive; i++) alive = cars[i].vehicle == sent->vehicle && cars[i].id == sent->game_id && cars[i].mode == 0;
-    bool destroyed = alive && traffic_own_despawn(sent->vehicle);
     sent->used = false;
     net::send_traffic_remove(&net_id, 1, false);  // older receivers drop it; newer ones renamed it already
+    if (g_paused && net::traffic_handover_pause() && g_taken_count < MAX_CARS) {
+        g_taken[g_taken_count++] = {sent->vehicle, sent->game_id};
+        g_host->log("[traffic] handover: our car %u went to another player while we're paused", net_id);
+        return true;
+    }
+    bool alive, destroyed = destroy_own(sent->vehicle, sent->game_id, &alive);
     g_host->log("[traffic] handover: our car %u went to another player; %s", net_id,
                 destroyed ? "destroyed our copy" : alive ? "FAILED to destroy our copy" : "it was gone already");
     return destroyed;
+}
+
+void traffic_send_give_up(uint32_t net_id) {
+    if (!g_paused) return;  // it drives again already
+    for (auto &entry : g_sent) {
+        if (!entry.used || entry.net_id != net_id) continue;
+        entry.used = false;  // found again, with a new id, once we unpause
+        net::send_traffic_remove(&net_id, 1, false);
+        g_host->log("[traffic] handover: nobody can take our car %u while we're paused; not sending it", net_id);
+    }
 }
 
 void traffic_send_status() {

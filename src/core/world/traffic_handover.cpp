@@ -50,6 +50,7 @@ constexpr size_t AIT_TRAILER_LINK = 0x280, TRAILER_NETOBJ = 0x130, TRAILER_BODY 
 static uint8_t *traffic_mgr() { return *(uint8_t **)game_addr(TRAFFIC_MGR_PTR); }
 static uint8_t *g_adopted;  // the last adopted car (`traffic adopt info`)
 static bool g_enabled = true;  // `traffic handover on|off`: TC_HANDOVER in our caps, offers taken
+static bool g_paused;
 static double g_now;
 static uint64_t g_taken, g_refused, g_given, g_renamed_seen;
 constexpr float LANE_SLACK = 3;  // metres a handed-over car may be past either end of its lane (else the lane is not its own)
@@ -306,6 +307,7 @@ static void on_offer(const otp::traffic_handover_body &offer) {
     float dist = 0, speed = 0;
     uint8_t *car = nullptr, *netobj, *mgr;
     if (!g_enabled) why = "handover is off here";
+    else if (g_paused && net::traffic_handover_pause()) why = "we are paused";
     else if (!traffic_send_can_adopt()) why = "we are not sending traffic";
     else if (traffic_recv_take(offer.from, offer.car, &slot, &lane, &dist, &speed, &why)) {
         why = traffic_ai_peek(slot, &car, &netobj, &mgr) ? adopt_guarded(slot, lane, dist, speed) : "pool car not ready";
@@ -384,6 +386,7 @@ static void on_raw(uint8_t type, uint16_t player, const uint8_t *body, int body_
         memcpy(&msg, body, sizeof msg);
         if (msg.op == otp::TH_OFFER && !player) on_offer(msg);
         else if (msg.op == otp::TH_DONE) on_done(player, msg);
+        else if (msg.op == otp::TH_REFUSED && !player && msg.from == net::my_id()) traffic_send_give_up(msg.car);
     }
 }
 void traffic_handover_init() { net::set_traffic_raw_handler(on_raw); }
@@ -391,7 +394,8 @@ void traffic_handover_shutdown() { net::set_traffic_raw_handler(nullptr); }
 
 void traffic_handover_frame(const ot_state *s) {
     g_now = s->time_s;
-    net::set_traffic_caps((uint8_t)(otp::TC_SHARED | (g_enabled ? otp::TC_HANDOVER : 0)));
+    g_paused = s->paused != 0;
+    net::set_traffic_caps((uint8_t)(otp::TC_SHARED | (g_enabled ? otp::TC_HANDOVER | otp::TC_HANDOVER_PAUSE : 0)));
     if (!g_test.active) return;
     uint8_t *car, *netobj, *mgr;
     if (!traffic_ai_alive(g_test.slot)) {

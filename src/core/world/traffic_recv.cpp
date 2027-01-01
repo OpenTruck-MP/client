@@ -440,7 +440,9 @@ bool traffic_recv_take(uint16_t owner, uint32_t car, int *slot, traffic_lane *la
         *slot = remote->ai;
         *lane = remote->lane;
         *speed = remote->speed;
-        *dist = remote->lane_dist + *speed * (float)((t - remote->lane_t) / 1000.0);
+        *dist = remote->lane_dist;
+        tplay::pose shown;  // (a paused owner's car stands still but keeps the speed it goes on with)
+        if (remote->motion.raw(t, &shown) && (shown.vel[0] || shown.vel[1] || shown.vel[2])) *dist += *speed * (float)((t - remote->lane_t) / 1000.0);
         return true;
     }
     return false;

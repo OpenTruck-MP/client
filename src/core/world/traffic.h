@@ -122,6 +122,7 @@ int traffic_send_count();
 bool traffic_send_can_adopt();                // we are sending and have room for one more car
 uint32_t traffic_send_adopted(void *car, double now);  // handover: register an adopted car now, send its create; its id (0 = failed)
 bool traffic_send_release(uint32_t net_id);   // handover: another player took our car: destroy it, forget it, TRAFFIC_REMOVE it
+void traffic_send_give_up(uint32_t net_id);   // --handover-pause: nobody can take this car of ours; not sent until we unpause
 void traffic_send_status();                   // one line for `traffic remote`
 bool traffic_send_cmd(const char *args);      // `traffic net on|off|auto`; false = not one of those
 // an own car's spawn spec (chain, variant, seed, cargo token), as sent in TRAFFIC_CREATE
