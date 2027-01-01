@@ -9,7 +9,7 @@
 namespace menu_fields {
 struct value {
     menu_page::item_type type = menu_page::INPUT;
-    char text[menu_page::MAX_INPUT + 1] = "";     // INPUT
+    char text[menu_page::MAX_INPUT_TEXT + 1] = "";     // INPUT
     std::string choice;                           // SELECT
     double number = 0;                            // NUMBER, TOGGLE
     std::string sent_text;                        // what the plugin gave it last
