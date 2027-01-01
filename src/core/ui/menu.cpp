@@ -4,6 +4,7 @@
 // See menu.h; threads: ui.h (draw on the render thread, act through ui_post_command, read the game thread's data through
 // ui_shared snapshots). All geometry is authored for 1080p and goes through scaled() (ui_scale()).
 #include "menu.h"
+#include "logo.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -1404,9 +1405,11 @@ static void draw_panel(const ot_ui_ctx *ui, const menu_snapshot &snap) {
     draw->AddLine(origin + ImVec2(SIDEBAR_W, 0), origin + ImVec2(SIDEBAR_W, panel_h), ui_col::LINE);
     // brand: mark + wordmark
     ImVec2 mark_min = origin + scaled_vec(22, 26), mark_max = mark_min + scaled_vec(38, 38);
-    draw->AddRectFilledMultiColor(mark_min, mark_max, ui_col::ACCENT_HI, ui_col::ACCENT, ui_col::ACCENT_LO, ui_col::ACCENT);
-    ImVec2 mark_text = text_size(fonts.bold, 18, "OT");
-    text_at(draw, fonts.bold, 18, mark_min + (mark_max - mark_min - mark_text) * 0.5f, 0xFF140F0C, "OT");
+    if (!logo_draw(draw, mark_min, mark_max.x - mark_min.x, scaled(8))) {
+        draw->AddRectFilledMultiColor(mark_min, mark_max, ui_col::ACCENT_HI, ui_col::ACCENT, ui_col::ACCENT_LO, ui_col::ACCENT);
+        ImVec2 mark_text = text_size(fonts.bold, 18, "OT");
+        text_at(draw, fonts.bold, 18, mark_min + (mark_max - mark_min - mark_text) * 0.5f, 0xFF140F0C, "OT");
+    }
     float word_x = mark_max.x + scaled(12);
     text_at(draw, fonts.bold, 22, ImVec2(word_x, mark_min.y - scaled(1)), ui_col::TEXT, "OPEN");
     text_at(draw, fonts.bold, 22, ImVec2(word_x + text_size(fonts.bold, 22, "OPEN").x, mark_min.y - scaled(1)), ui_col::ACCENT, "TRUCK");

@@ -1,0 +1,2 @@
+// The logo in the F2 panel (logo.cpp): a 24-bit 128x128 cut of the website's logo.
+OT_LOGO RCDATA "logo.bmp"
