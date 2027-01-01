@@ -53,6 +53,7 @@
 #include "world/traffic.h"
 #include "world/jobs.h"
 #include "world/job_events.h"
+#include "net/server_menu.h"
 #include "vehicle/warp.h"
 #include "vehicle/damage.h"
 #include "ui/nametags.h"
@@ -527,6 +528,7 @@ extern "C" __declspec(dllexport) int ot_core_init(const ot_host *host) {
     rules_init();
     jobs_init(host);
     job_events::init(host);
+    server_menu::init(host);
     warp_init(host);
     damage_init(host);
     ui_init(host);  // before modules that register UI callbacks
@@ -589,6 +591,8 @@ static void core_frame_body(const ot_state *s) {
     stats::tick(s, net::my_id() != 0);
     g_frame_stage = "job_events";
     job_events::tick(s, net::my_id());
+    g_frame_stage = "server_menu";
+    server_menu::frame(s);
     g_frame_stage = "clock";
     clock_tick(s->time_s);
     clock_follow(s->time_s, s->paused != 0);
@@ -712,6 +716,7 @@ extern "C" __declspec(dllexport) void ot_core_shutdown(void) {
     traffic_shutdown();
     jobs_unhook();  // before the DLL unloads (game thread)
     job_events::shutdown();
+    server_menu::shutdown();
     // Leave a spawned vehicle in the world (leaked): despawn crashed the game once (docs/03). It just stops being re-placed.
     if (g_spawn_state != SP_NONE && g_host) g_host->log("[core] leaving spawned vehicle %p in the world", g_vehicle);
     if (g_trailer_state != SP_NONE && g_host) g_host->log("[core] leaving trailer %p in the world", g_trailer);

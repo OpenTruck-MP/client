@@ -496,6 +496,13 @@ bool send_plugin_msg(uint8_t type, const void *body, int body_len) {
     send_msg(type, body, body_len);
     return true;
 }
+static plugin_handler g_menu_handler;
+void set_menu_handler(plugin_handler handler) { g_menu_handler = handler; }
+bool send_menu(uint8_t type, const void *body, int body_len) {
+    if (!g_my_id || !(g_server_features & otp::FT_MENUS) || body_len > otp::MAX_BODY) return false;
+    send_msg(type, body, body_len);
+    return true;
+}
 static void on_job_post(const uint8_t *body, int body_len) {
     if (body_len < (int)sizeof(otp::job_body) || !g_job_handlers.post) return;
     otp::job_body job;
@@ -1700,6 +1707,11 @@ void poll(double now) {
             break;
         case otp::RAYCAST: on_raycast(body, body_len); break;
         case otp::RAY_ANSWER: on_ray_answer(body, body_len); break;
+        case otp::MENU_MSG:
+        case otp::MENU_ACK:
+        case otp::MENU_HELLO:
+            if (g_my_id && g_menu_handler) g_menu_handler(header.type, body, body_len);
+            break;
         case otp::PLUGIN_MANIFEST:
         case otp::PLUGIN_CHUNK:
         case otp::PLUGIN_MSG:

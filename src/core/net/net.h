@@ -205,6 +205,9 @@ void set_zone_label_handler(zones_handler handler);  // ZONE_LABEL, the same
 typedef void (*plugin_handler)(uint8_t type, const uint8_t *body, int body_len);
 void set_plugin_handler(plugin_handler handler);  // nullptr = none (core unload)
 bool send_plugin_get(const void *body, int body_len);
+// The F2 pages of server plugins (net/server_menu.cpp): MENU_* bodies go to the handler (from poll(), game thread).
+void set_menu_handler(plugin_handler handler);                // nullptr = none (core unload)
+bool send_menu(uint8_t type, const void *body, int body_len);  // false: not joined, or the server has no menus
 bool send_plugin_msg(uint8_t type, const void *body, int body_len);  // PLUGIN_MSG or PLUGIN_ACK (ot.net); false when not joined
 
 // Remote players (current roster).

@@ -3,7 +3,10 @@
 // bar and join/leave toasts.
 // See menu.h; threads: ui.h (draw on the render thread, act through ui_post_command, read the game thread's data through
 // ui_shared snapshots). All geometry is authored for 1080p and goes through scaled() (ui_scale()).
+#define IMGUI_DEFINE_MATH_OPERATORS
 #include "menu.h"
+#include "menu_draw.h"
+#include "menu_pages.h"
 #include "logo.h"
 #include <stdio.h>
 #include <string.h>
@@ -12,7 +15,6 @@
 #include <math.h>
 #include <stdarg.h>
 
-#define IMGUI_DEFINE_MATH_OPERATORS
 #include "imgui.h"
 #include "../net/net.h"
 #include "servers.h"
@@ -123,19 +125,19 @@ static void read_settings() {
 
 // ---- drawing helpers ----
 // 1080p pixels -> screen pixels
-static float scaled(float px) { return px * ui_scale(); }
-static ImVec2 scaled_vec(float x, float y) { return ImVec2(x * ui_scale(), y * ui_scale()); }
+float scaled(float px) { return px * ui_scale(); }
+ImVec2 scaled_vec(float x, float y) { return ImVec2(x * ui_scale(), y * ui_scale()); }
 static ImFont *font_or_default(ImFont *font) { return font ? font : ImGui::GetFont(); }
 
 // px are 1080p sizes (scaled here), like PushFont's
-static void text_at(ImDrawList *draw, ImFont *font, float px, ImVec2 pos, ImU32 color, const char *text, const char *end = nullptr) {
+void text_at(ImDrawList *draw, ImFont *font, float px, ImVec2 pos, ImU32 color, const char *text, const char *end) {
     draw->AddText(font_or_default(font), scaled(px), pos, color, text, end);
 }
-static ImVec2 text_size(ImFont *font, float px, const char *text, const char *end = nullptr) {
+ImVec2 text_size(ImFont *font, float px, const char *text, const char *end) {
     return font_or_default(font)->CalcTextSizeA(scaled(px), FLT_MAX, 0, text, end);
 }
 // Text clipped to max_w with "..." (drawn at pos)
-static void text_fit(ImDrawList *draw, ImFont *font, float px, ImVec2 pos, ImU32 color, const char *text, float max_w) {
+void text_fit(ImDrawList *draw, ImFont *font, float px, ImVec2 pos, ImU32 color, const char *text, float max_w) {
     if (text_size(font, px, text).x <= max_w) {
         text_at(draw, font, px, pos, color, text);
         return;
@@ -152,7 +154,7 @@ static void text_fit(ImDrawList *draw, ImFont *font, float px, ImVec2 pos, ImU32
     }
     text_at(draw, font, px, pos, color, clipped);
 }
-static ImU32 alpha(ImU32 color, float factor) {  // color with its alpha multiplied by factor
+ImU32 alpha(ImU32 color, float factor) {  // color with its alpha multiplied by factor
     unsigned a = (unsigned)((color >> 24) * (factor < 0 ? 0 : factor > 1 ? 1 : factor));
     return (color & 0x00FFFFFF) | (a << 24);
 }
@@ -170,8 +172,7 @@ static void label(ImFont *font, float px, ImU32 color, const char *fmt, ...) {
     ImGui::PopFont();
 }
 
-enum button_style { BUTTON_ACCENT, BUTTON_GHOST, BUTTON_DANGER };
-static bool button(const char *text, ImVec2 size, button_style style = BUTTON_ACCENT, bool enabled = true) {
+bool button(const char *text, ImVec2 size, button_style style, bool enabled) {
     const ui_fonts &fonts = ui_font();
     unsigned normal, hovered, pressed, text_color;
     if (!enabled) style = BUTTON_GHOST;  // a disabled accent button reads as "clickable": grey it out
@@ -239,8 +240,9 @@ static void keycap(ImDrawList *draw, ImVec2 pos, const char *key, const char *af
 }
 
 // ---- panel state (render thread) ----
-enum page_id { P_SERVERS, P_PLAYERS, P_SETTINGS, P_CONSOLE, P_REPORT };
+enum page_id { P_SERVERS, P_PLAYERS, P_SETTINGS, P_CONSOLE, P_REPORT, P_PLUGIN };
 static int g_page = P_SERVERS;
+static std::string g_plugin;  // P_PLUGIN: whose page
 static servers::snapshot g_servers;  // last read (copied only when it changes)
 static unsigned g_servers_seq;
 
@@ -493,7 +495,7 @@ static void join_or_ask(const menu_snapshot &snap, const servers::entry &entry) 
 }
 
 // ---- pages ----
-static void page_header(const char *title, const char *subtitle) {
+void page_header(const char *title, const char *subtitle) {
     const ui_fonts &fonts = ui_font();
     ImGui::PushFont(fonts.bold, 30);
     ImGui::TextUnformatted(title);
@@ -1433,32 +1435,38 @@ static void draw_panel(const ot_ui_ctx *ui, const menu_snapshot &snap) {
                                    {ui_icon::WARNING, "Report problem", P_REPORT},
                                    {ui_icon::SETTINGS, "Settings", P_SETTINGS},
                                    {ui_icon::CONSOLE, "Console", P_CONSOLE}};
-    float nav_y = origin.y + scaled(104);
-    for (const nav_item &item : NAV) {
-        ImVec2 item_min(origin.x + scaled(12), nav_y), item_max(origin.x + SIDEBAR_W - scaled(12), nav_y + scaled(44));
+    std::vector<nav_item> nav(std::begin(NAV), std::end(NAV));
+    const std::vector<server_menu::shown> &plugins = menu_pages();
+    for (auto &p : plugins) nav.insert(nav.begin() + 2 + (&p - plugins.data()), {ui_icon::PLAY, p.page->title.c_str(), P_PLUGIN + (int)(&p - plugins.data())});
+    float nav_y = origin.y + scaled(104), nav_step = (panel_h - scaled(104 + 120)) / nav.size();  // closer together when there are many
+    if (nav_step > scaled(50)) nav_step = scaled(50);
+    const float nav_h = nav_step - scaled(nav_step < scaled(40) ? 2.0f : 6.0f), nav_up = (scaled(44) - nav_h) * 0.5f;  // nav_up: a lower item's text moves up
+    for (const nav_item &item : nav) {
+        const char *plugin = item.page >= P_PLUGIN ? plugins[item.page - P_PLUGIN].plugin.c_str() : "";
+        ImVec2 item_min(origin.x + scaled(12), nav_y), item_max(origin.x + SIDEBAR_W - scaled(12), nav_y + nav_h);
         ImGui::SetCursorScreenPos(item_min);
         ImGui::PushID(item.page);
-        if (ImGui::InvisibleButton("nav", item_max - item_min)) g_page = item.page;
+        if (ImGui::InvisibleButton("nav", item_max - item_min)) g_page = item.page < P_PLUGIN ? item.page : P_PLUGIN, g_plugin = plugin;
         bool hovered = ImGui::IsItemHovered();
         ImGui::PopID();
-        bool active = g_page == item.page;
+        bool active = item.page < P_PLUGIN ? g_page == item.page : g_page == P_PLUGIN && g_plugin == plugin;
         if (active || hovered) draw->AddRectFilled(item_min, item_max, active ? ui_col::CARD_HOVER : ui_col::CARD, scaled(8));
         if (active)
             draw->AddRectFilled(ImVec2(item_min.x, item_min.y + scaled(10)), ImVec2(item_min.x + scaled(4), item_max.y - scaled(10)),
                                 ui_col::ACCENT, scaled(2));
         ImU32 text_color = active || hovered ? ui_col::TEXT : ui_col::MUTED;
-        text_at(draw, fonts.regular, 18, item_min + scaled_vec(18, 12), active ? ui_col::ACCENT : text_color, item.icon);
-        text_at(draw, active ? fonts.semibold : fonts.regular, 17, item_min + scaled_vec(50, 11), text_color, item.text);
+        text_at(draw, fonts.regular, 18, item_min + scaled_vec(18, 12) - ImVec2(0, nav_up), active ? ui_col::ACCENT : text_color, item.icon);
+        text_fit(draw, active ? fonts.semibold : fonts.regular, 17, item_min + scaled_vec(50, 11) - ImVec2(0, nav_up), text_color, item.text, item_max.x - item_min.x - scaled(60));
         if (item.page == P_PLAYERS && snap.my_id) {
             char count[8];
             snprintf(count, sizeof count, "%d", snap.remote_count + 1);
             ImVec2 count_size = text_size(fonts.semibold, 13, count);
-            ImVec2 chip_min(item_max.x - scaled(14) - count_size.x - scaled(14), item_min.y + scaled(12)),
-                chip_max(item_max.x - scaled(14), item_min.y + scaled(32));
+            ImVec2 chip_min(item_max.x - scaled(14) - count_size.x - scaled(14), item_min.y + scaled(12) - nav_up),
+                chip_max(item_max.x - scaled(14), item_min.y + scaled(32) - nav_up);
             draw->AddRectFilled(chip_min, chip_max, ui_col::LINE, scaled(10));
             text_at(draw, fonts.semibold, 13, chip_min + scaled_vec(7, 2), ui_col::TEXT, count);
         }
-        nav_y += scaled(50);
+        nav_y += nav_step;
     }
 
     // close hint + profile block at the bottom of the sidebar
@@ -1483,7 +1491,9 @@ static void draw_panel(const ot_ui_ctx *ui, const menu_snapshot &snap) {
                       ImGuiWindowFlags_NoBackground);
     ImGui::PopStyleVar();
     ImGui::PushFont(fonts.regular, 17);
-    if (g_page == P_SERVERS) page_servers(snap);
+    if (g_page == P_PLUGIN && !menu_pages_draw(g_plugin)) g_page = P_SERVERS;  // its page went away
+    if (g_page == P_PLUGIN) {
+    } else if (g_page == P_SERVERS) page_servers(snap);
     else if (g_page == P_PLAYERS) page_players(snap);
     else if (g_page == P_CONSOLE) page_console(snap);
     else if (g_page == P_REPORT) page_report();
@@ -1514,11 +1524,26 @@ bool menu_panel_rect(float *x0, float *y0, float *x1, float *y1) {
     return true;
 }
 
+// A plugin asked to open the menu on its page (after a command, usually). Never while they drive or type: F2 takes the controls away.
+static void open_for_plugin(const ot_ui_ctx *ui) {
+    std::string plugin;
+    bool driving;
+    if (!server_menu::take_open(&plugin, &driving)) return;
+    for (auto &p : menu_pages()) {
+        if (p.plugin != plugin) continue;
+        g_page = P_PLUGIN, g_plugin = plugin;
+        if (ui_mode(ui) == OT_UI_PANEL) return;
+        if (driving || ui_mode(ui) != OT_UI_CLOSED || !ui_request_mode(OT_UI_PANEL)) toast_push(ui_col::ACCENT, ui_icon::INFO, "%s: press F2", p.page->title.c_str());
+        return;
+    }
+}
+
 static void draw_menu(const ot_ui_ctx *ui) {
     menu_snapshot snap;
     unsigned seq = g_menu_snapshot.read(&snap);
     if (!seq) memset(&snap, 0, sizeof snap);
     watch_roster(snap, seq);
+    open_for_plugin(ui);
     float toast_top = scaled(12);
     g_panel_shown = false;
     if (ui_mode(ui) != OT_UI_PANEL) toast_top = draw_status_bar(ui, snap);  // closed or typing in chat

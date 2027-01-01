@@ -2,11 +2,14 @@
 // frames offscreen with D3D11 and writes a PNG. No game needed, so the panel can be checked while ATS is busy.
 //
 //   ui_preview.exe <out.png> [page 0|1|2|3] [width height] [mouse_x mouse_y] [connected 0|1] [wheel clicks down]
+//   page 10 = a server plugin's page
 //   page 8 = driving (UI closed) with chat lines, page 9 = chat typing mode (the chat key)
 //
 // OT_PREVIEW_SIZES=1: also changes the UI size to 60, 200 and back to 100 %, and checks that the mouse stays visible and nothing drifts.
 //
 // OT_PREVIEW_TYPE="/zone gh\\t": types this into the chat (page 9), \\t = Tab, \\v = arrow down.
+//
+// OT_PREVIEW_CLICK=1: clicks at the mouse position (frame 8, before OT_PREVIEW_TYPE), prints what a plugin's page sends to the server.
 //
 // Data dir: build\client\ui_preview\ (made on first run; put a servers.json there, or it copies the one from
 // %LOCALAPPDATA%\opentruck). The server browser pings the listed servers for real.
@@ -26,6 +29,8 @@
 #include "../src/core/net/identity.h"
 #include "../src/core/net/recovery_key.h"
 #include "../src/core/net/chat.h"
+#include "../src/core/net/server_menu.h"
+#include "shared/plugin_msg.h"
 #include "../src/core/ui/chat_ui.h"
 #include "shared/otp.h"
 
@@ -75,6 +80,25 @@ bool my_key_id(char out[17]) {
 chat_handler g_chat_handler;
 void set_chat_handler(chat_handler handler) { g_chat_handler = handler; }
 bool send_chat(const void *, int) { return g_connected; }
+plugin_handler g_menu_handler;
+uint32_t g_menu_session;
+void set_menu_handler(plugin_handler handler) { g_menu_handler = handler; }
+bool send_menu(uint8_t type, const void *body, int body_len) {
+    plugin_msg::parsed msg;
+    if (type == otp::MENU_HELLO) memcpy(&g_menu_session, body, 4);
+    if (type == otp::MENU_MSG && plugin_msg::read_body((const uint8_t *)body, body_len, true, &msg)) {
+        static uint32_t last;
+        menu_page::reader r(msg.value + sizeof(menu_page::part_head) + 5, msg.len - sizeof(menu_page::part_head) - 5);
+        menu_page::event e;
+        if (msg.mid != last && menu_page::read(r, &e)) {
+            printf("[preview] %s: %s %s %s", msg.id.c_str(), e.kind == menu_page::CLICK ? "click" : "change", e.id.c_str(), e.row.c_str());
+            for (auto &f : e.fields) printf(" %s='%s'/%g", f.id.c_str(), f.text.c_str(), f.number);
+            putchar('\n');
+        }
+        last = msg.mid;
+    }
+    return g_connected;
+}
 bool get_persist(persist *out) {
     if (!g_connected) return false;
     memset(out, 0, sizeof *out);
@@ -121,6 +145,54 @@ static void fake_commands() {
     std::string body((const char *)&head, sizeof head);
     for (const char *line : lines) body += (char)strlen(line), body += line;
     net::g_chat_handler(otp::COMMANDS, 0, (const uint8_t *)body.data(), (int)body.size());
+}
+// A plugin's page, through the real receiver. Version 2 is the same with other drivers, as when the plugin sends it again.
+static void fake_menu(const std::string &plugin, const std::string &title, int version) {
+    using namespace menu_page;
+    page p;
+    p.title = title;
+    auto add = [&](item_type type, const char *id, const char *text, uint8_t flags = 0, uint8_t style = ST_PLAIN) -> item & {
+        item i;
+        i.type = type, i.id = id, i.text = text, i.flags = flags, i.style = style;
+        p.items.push_back(i);
+        return p.items.back();
+    };
+    add(TEXT, "", "Give a driver a job", 0, ST_TITLE);
+    add(TEXT, "", "They see it in their freight market, and the GPS goes to the pickup. 100% of the pay is yours to choose, %s and %n are just text.", 0, ST_DIM);
+    item &from = add(SELECT, "from", "Pickup");
+    for (int i = 0; i < 270; i++) from.options.push_back({"c" + std::to_string(i), i == 3 ? "Tucson, Arizona" : "City " + std::to_string(i) + ", Texas", "", "", false});
+    from.value = "c3";
+    item &to = add(SELECT, "to", "Destination", IF_SAME_LINE);
+    to.hint = "Any city", to.options = {{"la", "Los Angeles", "", "", false}};
+    item &pay = add(NUMBER, "pay", "Pay");
+    pay.number = 500, pay.lo = 0, pay.hi = 5000, pay.step = 50;
+    add(menu_page::INPUT, "note", "Note", IF_SAME_LINE | IF_LIVE).hint = "For the driver";
+    add(BUTTON, "find", "Find loads", IF_SAME_LINE, ST_ACCENT);
+    add(TOGGLE, "auto", "Give jobs by myself").number = 1;
+    add(LINE, "", "");
+    add(TEXT, "", "2 drivers are waiting", 0, ST_WARN);
+    item &list = add(LIST, "drivers", "", IF_SEARCH);
+    list.options = {{"1", version == 1 ? "Hauler_Jim" : "Hauler_Jim (again)", "Near Tucson, no job", "Send", false}, {"3", "night_owl", "To Phoenix, 120 km left", "Send", true}, {"4", "Ziggy", "", "", false}};
+    for (int i = 0; i < 12; i++) list.options.push_back({"x" + std::to_string(i), "Driver " + std::to_string(i), "Somewhere", "Send", false});
+    add(BUTTON, "all", "Take all jobs back", 0, ST_BAD);
+    if (const char *wrong = check(p)) printf("FAIL the preview's page: %s\n", wrong);
+    static std::map<std::string, uint32_t> mids;
+    auto message = [&](const writer &w) {
+        sender s;
+        s.message = (uint16_t)mids[plugin];
+        s.waiting.push_back(w.out);
+        s.pump([&](std::string &&part) {
+            uint8_t body[1300];
+            int len = plugin_msg::write_body(body, sizeof body, plugin, 77, ++mids[plugin], &part);
+            net::g_menu_handler(otp::MENU_MSG, body, len);
+            return true;
+        });
+    };
+    writer w, open;
+    w.u8(MM_SHOW), w.u32(5), w.u32(version), write(w, p);
+    message(w);
+    open.u8(MM_OPEN), open.u32(5);
+    if (version == 1) message(open);
 }
 static void type_key(const char *text, int frame) {  // one key per frame, from frame 10
     static ImGuiKey down = ImGuiKey_None;
@@ -238,6 +310,7 @@ int main(int argc, char **argv) {
     if (getenv("OT_PREVIEW_CODE")) recovery_key::make();
     chat::init(&host);
     chat_ui_init();
+    server_menu::init(&host);
     const uint32_t D = otp::NAME_RGB_DEFAULT;
     fake_chat(otp::CK_SERVER, 0, 0, "", "", 0xffffff, D, "Welcome to Airplane LAN! Be nice, drive safe.");
     fake_chat(otp::CK_PLAYER, 1, 0, "AirplaneGobrr", "Admin", 0xff4040, 0xffd0d0, "anyone heading to Phoenix?");
@@ -259,6 +332,7 @@ int main(int argc, char **argv) {
                                                "  ping | pos | build | threads | info | local | config | config reload"};
     for (const char *line : sample_lines) console_push(line);  // sample lines for the Console page
     menu_debug_page(page >= 8 ? 0 : page);
+    int extra = getenv("OT_PREVIEW_MENUS") ? atoi(getenv("OT_PREVIEW_MENUS")) : 0;  // more plugins with a page
     ot_state state = {};
     state.size = sizeof state;
     ot_ui_ctx ui_ctx = {};
@@ -276,9 +350,16 @@ int main(int argc, char **argv) {
         state.frame++;
         state.time_s += 0.08;
         ui_frame(&state, run_cmd);
+        server_menu::frame(&state);
+        if (page == 10 && i == 2) {
+            for (int k = 0; k < extra; k++) fake_menu("extra" + std::to_string(k), "Another plugin " + std::to_string(k), 1);
+            fake_menu("dispatcher", "Dispatcher", 1);
+        }
+        if (page == 10 && i == 30) fake_menu("dispatcher", "Dispatcher", 2);
         io.DisplaySize = ImVec2((float)width, (float)height);
         io.DeltaTime = 0.08f;
         io.AddMousePosEvent(mouse_x, mouse_y);
+        if (getenv("OT_PREVIEW_CLICK") && (i == 8 || i == 9)) io.AddMouseButtonEvent(0, i == 8);
         if (i == 10 && wheel) io.AddMouseWheelEvent(0, -wheel);
         if (!type.empty()) type_key(type.c_str(), i);
         ImGui_ImplDX11_NewFrame();
