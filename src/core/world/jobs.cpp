@@ -8,6 +8,7 @@
 
 #include "jobs.h"
 #include "job_cancel.h"
+#include "job_market.h"
 #include "../game.h"
 #include "../hook.h"
 #include "../net/net.h"
@@ -549,6 +550,13 @@ static uint32_t offer_pay(void *offer) {
     return 0;
 }
 
+bool jobs_from_server(void *offer) {
+    if (!offer) return false;
+    for (auto &job : g_server_jobs)  // all of them, the marks have less room
+        if (job.used && job.offer == offer) return true;
+    return is_marked(offer);
+}
+
 static void unmark_offer(void *offer) {
     for (int i = 0; i < MARK_MAX; i++)
         if (g_marked[i] == offer) g_marked[i] = nullptr;
@@ -830,6 +838,7 @@ void jobs_init(const ot_host *host) {
 }
 
 void jobs_unhook() {
+    job_market_unhook();
     net::set_job_handlers(nullptr);
     if (g_row_hook.target) {
         g_row_hook.remove();
@@ -867,6 +876,12 @@ void jobs_cmd(const char *line, const ot_state *s) {
     }
     if (!strcmp(args[0], "offers")) {
         cmd_offers(args, count);
+        return;
+    }
+    if (!strcmp(args[0], "hide")) {
+        bool on = !strcmp(args[1], "on");
+        bool works = job_market_force(on);
+        g_host->log("[core] job hide: %s%s", on ? "on" : "off", on && !works ? ", but the hook isn't there" : "");
         return;
     }
     if (!strcmp(args[0], "server")) {

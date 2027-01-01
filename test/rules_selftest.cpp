@@ -45,6 +45,9 @@ int main() {
     check(!take(r, body({{RULE_ZONE_LIMIT, 19}}), 95) && r.value[RULE_ZONE_LIMIT] == -1, "a wrong one is none");
     take(r, body({{RULE_ZONE_LIMIT, 60}}), 96);
     check(!r.tick(false, 0, 97) && r.value[RULE_ZONE_LIMIT] == -1, "and it ends with the visit");
+    check(take(r, body({{RULE_GAME_JOBS, 0}, {RULE_ZONE_LIMIT, 60}}), 98) && r.value[RULE_GAME_JOBS] == 0 && r.any(), "only the server's jobs");
+    check(!take(r, body({{RULE_GAME_JOBS, 0}}), 99) && !take(r, body({{RULE_GAME_JOBS, 0}, {RULE_ZONE_LIMIT, 70}}), 100), "next to a zone that comes and goes");
+    check(take(r, body({{RULE_GAME_JOBS, 2}}), 101) && !r.any(), "a wrong value is up to the player");
     limit_notice n;
     check(!n.tick(-1, 200, 0) && !n.tick(0, 200, 5), "no notice without a limit");
     check(!n.tick(90, 80, 10) && !n.tick(90, 88, 20) && !n.tick(90, 88, 21) && n.tick(90, 88, 21.6), "at the limit for a moment: the notice");

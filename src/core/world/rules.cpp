@@ -13,6 +13,7 @@
 #include "../net/net.h"
 #include "../plugins/plugins.h"
 #include "../ui/mapzones.h"
+#include "job_market.h"
 #include "rules_state.h"
 #include "traffic.h"
 
@@ -148,12 +149,14 @@ static void apply() {
         hold(s, s.rule == otp::RULE_SPEED_LIMIT && value > 0 ? 1 : value);
     }
     hold_cap(limit);
+    job_market_hide(g_rules.value[otp::RULE_GAME_JOBS] == 0);
     traffic_set_rule_density(g_rules.value[otp::RULE_TRAFFIC_DENSITY]);
 }
 
 static void describe(char *out, size_t size) {
     static const struct { otp::rule_id id; const char *off, *on; } words[] = {
-        {otp::RULE_FATIGUE, "no fatigue", "fatigue"}, {otp::RULE_FINES, "no fines", "fines"}, {otp::RULE_FUEL, "no fuel use", "fuel use"}};
+        {otp::RULE_FATIGUE, "no fatigue", "fatigue"}, {otp::RULE_FINES, "no fines", "fines"}, {otp::RULE_FUEL, "no fuel use", "fuel use"},
+        {otp::RULE_GAME_JOBS, "only this server's jobs", "the game's own jobs"}};
     size_t n = 0;
     out[0] = 0;
     for (auto &w : words)

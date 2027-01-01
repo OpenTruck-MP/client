@@ -187,6 +187,9 @@
 { 0x14100f680, 0x140f65700 },  // code sig 0+24
 { 0x1410151f0, 0x140f6b2b0 },  // code sig 0+24
 { 0x14106cfc0, 0x140fc3f00 },  // code sig 0+24
+{ 0x14106fd60, 0x140fc6ce0 },  // code sig 0+24
+{ 0x141074980, 0x140fcb9c0 },  // code sig 0+24
+{ 0x141076520, 0x140fcd590 },  // code sig 0+48
 { 0x14108e050, 0x140fe5dd0 },  // code sig 0+24
 { 0x141280480, 0x1411d92e0 },  // code sig 0+48
 { 0x141285080, 0x1411ddf30 },  // code sig 0+48
