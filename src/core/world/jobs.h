@@ -7,6 +7,7 @@ void jobs_init(const ot_host *host);
 void jobs_unhook();  // remove the freight-row hook (core shutdown/unhook, game thread)
 // "job" args:
 //   status                                              current job pointers
+//   cancel                                              give up the current job, with the game's penalty (job_cancel.h)
 //   where [n]                                           read only: nearest city + the n nearest companies to the truck
 //   get <src_city|here> <dst_city> [tp]                 game picks companies + cargo between two cities (here = where)
 //   take <src_co> <src_city> <dst_co> <dst_city> [cargo|-] [trailer_def|-] [tp]   a chosen job

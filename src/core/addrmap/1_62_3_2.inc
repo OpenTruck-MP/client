@@ -190,6 +190,7 @@
 { 0x14108e050, 0x140fe66e0 },  // code sig 0+24 | code sig 0+24
 { 0x141280480, 0x1411d9d60 },  // code sig 0+48 | code sig 0+48
 { 0x141285080, 0x1411de9c0 },  // code sig 0+48 | code sig 0+48
+{ 0x1412e26d0, 0x14123e980 },  // code sig 0+48, job cancel (world/job_cancel.cpp)
 { 0x141358e90, 0x14138fa00 },  // code sig 0+24 | code sig 0+24
 { 0x14137e890, 0x1413b5230 },  // code no unique signature; callers 1/1 | code sig 0+24
 { 0x14139bd80, 0x1413d3040 },  // code sig 0+48 | code sig 0+48

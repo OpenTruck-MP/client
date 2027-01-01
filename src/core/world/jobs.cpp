@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "jobs.h"
+#include "job_cancel.h"
 #include "../game.h"
 #include "../hook.h"
 #include "../net/net.h"
@@ -844,6 +845,10 @@ void jobs_cmd(const char *line, const ot_state *s) {
         cmd_status();
         return;
     }
+    if (!strcmp(args[0], "cancel")) {
+        job_cancel(g_host);
+        return;
+    }
     if (!strcmp(args[0], "where")) {
         cmd_where(s, count >= 2 ? atoi(args[1]) : 5);
         return;
@@ -924,7 +929,7 @@ void jobs_cmd(const char *line, const ot_state *s) {
         }
         job_info_free(&info);
     } else {
-        g_host->log("[core] job: usage: job status | job where [n] | job dump [file] |job get <src_city|here> <dst_city> [tp] | "
+        g_host->log("[core] job: usage: job status | job cancel | job where [n] | job dump [file] |job get <src_city|here> <dst_city> [tp] | "
                     "job take <src_co> <src_city> <dst_co> <dst_city> [cargo|-] [trailer_def|-] [tp]");
     }
 }

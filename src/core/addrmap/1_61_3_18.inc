@@ -188,6 +188,7 @@
 { 0x14108e050, 0x14108f450 },  // code sig 0+24
 { 0x141280480, 0x141281f90 },  // code sig 0+48
 { 0x141285080, 0x141286b90 },  // code sig 0+48
+{ 0x1412e26d0, 0x1412e41e0 },  // neighbours on both sides moved +0x1b10, checked by its first bytes at run time, job cancel (world/job_cancel.cpp)
 { 0x141358e90, 0x14135a9a0 },  // code sig 0+24
 { 0x14137e890, 0x1413803a0 },  // code sig 0+24
 { 0x14139bd80, 0x14139d890 },  // code sig 0+48
