@@ -10,7 +10,7 @@ using namespace game;
 // ---- game (1.61.3.1) ----
 constexpr uint64_t ECONOMY_PTR = 0x14304fd20;
 // void (unused, u8 from_menu): cancels whichever job is active (truck, bus, car), takes the penalty, fires the SDK's
-// job.cancelled and tidies up. 1 = what the "cancel job" button passes, 0 = a job screen replacing the old job.
+// job.cancelled and tidies up. 1 also opens the main menu, which then stays on top of the driving view: always pass 0.
 constexpr uint64_t FN_JOB_CANCEL = 0x1412e26d0;
 constexpr size_t PLAYER = 0x18, PLAYER_TRUCK_JOB = 0x28, PLAYER_BUS_JOB = 0x30, PLAYER_CAR_JOB = 0x38;
 constexpr size_t JOB_ONLINE_ID = 0x1a0;  // player_job.online_job_id, u64, all ones = not a World of Trucks contract
@@ -48,7 +48,7 @@ void job_cancel(const ot_host *host) {
             return;
         }
         host->log("[core] job cancel: cancelling the %s job", kind);
-        game_fn<void(void *, uint8_t)>(FN_JOB_CANCEL)(nullptr, 1);
+        game_fn<void(void *, uint8_t)>(FN_JOB_CANCEL)(nullptr, 0);
         bool left = live_unit(player, PLAYER_TRUCK_JOB) || live_unit(player, PLAYER_BUS_JOB) || live_unit(player, PLAYER_CAR_JOB);
         host->log(left ? "[core] job cancel: the game kept the job" : "[core] job cancel: done, the game took its penalty");
     } __except (EXCEPTION_EXECUTE_HANDLER) {
