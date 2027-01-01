@@ -208,8 +208,12 @@ static ImFont *add_font(const char *tag, const char *file, float px) {
     return font;
 }
 
-static void apply_theme() {
+static void apply_theme(float scale) {
     ImGuiStyle &style = ImGui::GetStyle();
+    ImGuiStyle clean;  // ScaleAllSizes multiplies what is there, so every size starts over. Only the font in use right now stays
+    clean.FontSizeBase = style.FontSizeBase;
+    clean._NextFrameFontSizeBase = style._NextFrameFontSizeBase;
+    style = clean;
     style.WindowRounding = 12;
     style.ChildRounding = 10;
     style.FrameRounding = 7;
@@ -270,6 +274,9 @@ static void apply_theme() {
     colors[ImGuiCol_TextSelectedBg] = ImGui::ColorConvertU32ToFloat4((ui_col::ACCENT & 0x00FFFFFF) | 0x66000000);
     colors[ImGuiCol_NavCursor] = rgba(ui_col::ACCENT);
     colors[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, 0.55f);
+    style.ScaleAllSizes(scale);
+    style.FontScaleMain = scale;
+    if (style.MouseCursorScale < 1) style.MouseCursorScale = 1;  // it's rounded down, below 100 % the mouse would be gone
     ImGui::GetIO().ConfigDebugHighlightIdConflicts = false;  // a player should never see ImGui's programmer popup
 }
 
@@ -300,9 +307,7 @@ static void ensure_look(float screen_h) {
     scale = floorf(scale * 20 + 0.5f) / 20;  // 5 % steps: no re-layout every frame while a window is being resized
     if (scale == g_applied_scale) return;
     g_applied_scale = g_scale = scale;
-    apply_theme();
-    ImGui::GetStyle().ScaleAllSizes(scale);
-    ImGui::GetStyle().FontScaleMain = scale;
+    apply_theme(scale);
     if (g_host)
         g_host->log("[core] ui: scale %.2f (screen %.0f px high, UI size %.0f%%)", (double)scale, (double)screen_h,
                     (double)g_user_scale * 100);

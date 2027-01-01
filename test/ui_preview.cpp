@@ -4,6 +4,8 @@
 //   ui_preview.exe <out.png> [page 0|1|2|3] [width height] [mouse_x mouse_y] [connected 0|1] [wheel clicks down]
 //   page 8 = driving (UI closed) with chat lines, page 9 = chat typing mode (the chat key)
 //
+// OT_PREVIEW_SIZES=1: also changes the UI size to 60, 200 and back to 100 %, and checks that the mouse stays visible and nothing drifts.
+//
 // Data dir: build\client\ui_preview\ (made on first run; put a servers.json there, or it copies the one from
 // %LOCALAPPDATA%\opentruck). The server browser pings the listed servers for real.
 #include <windows.h>
@@ -126,6 +128,24 @@ static bool save_png(const wchar_t *path, const uint8_t *bgra, UINT width, UINT 
     return ok;
 }
 
+// OT_PREVIEW_SIZES: the steps of that check, by frame
+static bool g_sizes_ok = true;
+static void check_sizes(int frame) {
+    static ImGuiStyle first;
+    const ImGuiStyle &now = ImGui::GetStyle();
+    auto check = [](bool ok, const char *what) {
+        printf("%s %s\n", ok ? "PASS" : "FAIL", what);
+        g_sizes_ok &= ok;
+    };
+    if (frame == 15) first = now, ui_set_user_scale(0.6f);
+    if (frame == 20) check(now.MouseCursorScale >= 1, "60 %: the mouse is visible"), ui_set_user_scale(2);
+    if (frame == 25) check(now.MouseCursorScale >= 1, "200 %: the mouse is visible"), ui_set_user_scale(1);
+    if (frame == 30)
+        check(now.MouseCursorScale == first.MouseCursorScale && now.IndentSpacing == first.IndentSpacing && now.WindowPadding.x == first.WindowPadding.x &&
+                  now.WindowMinSize.x == first.WindowMinSize.x && now.SeparatorTextPadding.x == first.SeparatorTextPadding.x && now.FontSizeBase == first.FontSizeBase,
+              "back at 100 %: the same as before");
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         printf("usage: ui_preview <out.png> [page] [w h] [mx my] [connected]\n");
@@ -244,6 +264,7 @@ int main(int argc, char **argv) {
         context->ClearRenderTargetView(rtv, clear);
         context->OMSetRenderTargets(1, &rtv, nullptr);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        if (getenv("OT_PREVIEW_SIZES")) check_sizes(i);
         Sleep(80);
     }
 
@@ -269,5 +290,5 @@ int main(int argc, char **argv) {
     ui_shutdown();
     ImGui_ImplDX11_Shutdown();
     ImGui::DestroyContext();
-    return ok ? 0 : 1;
+    return ok && g_sizes_ok ? 0 : 1;
 }
