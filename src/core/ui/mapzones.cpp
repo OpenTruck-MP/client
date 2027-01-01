@@ -9,24 +9,33 @@
 #include "mapzones.h"
 #include "../game.h"
 #include "../net/net.h"
+#include "../plugins/plugins.h"
 #include "poly_clip.h"
 #include "ui.h"
+#include "zone_label.h"
 #include "zones_state.h"
 
 static const ot_host *g_host;
 static zones_state g_zones;             // game thread
 static ui_shared<zone_list> g_shared;
 static volatile bool g_on = true;
+static zone_label_state g_label;        // game thread
 
 static void check_visit() {
     net::persist session = {};
-    if (g_zones.tick(net::get_persist(&session) ? session.nonce : 0)) g_shared.publish(g_zones.now);
+    uint32_t nonce = net::get_persist(&session) ? session.nonce : 0;
+    if (nonce != g_zones.visit) g_label.clear();
+    if (g_zones.tick(nonce)) g_shared.publish(g_zones.now);
 }
 static void on_zones(const uint8_t *body, int body_len) {
     check_visit();
     if (!g_zones.take(body, body_len)) return;
     g_host->log("[mapzones] %d zone(s) from the server", g_zones.now.count);
     g_shared.publish(g_zones.now);
+}
+static void on_label(const uint8_t *body, int body_len) {
+    check_visit();
+    if (g_label.take(body, body_len, GetTickCount64() / 1000.0)) hud_notice(g_label.shown, 5, false);
 }
 void mapzones_frame() { check_visit(); }
 int mapzones_limit(double x, double z) {
@@ -123,5 +132,9 @@ void mapzones_cmd(const char *args) {
 void mapzones_init(const ot_host *host) {
     g_host = host;
     net::set_zones_handler(on_zones);
+    net::set_zone_label_handler(on_label);
 }
-void mapzones_shutdown() { net::set_zones_handler(nullptr); }
+void mapzones_shutdown() {
+    net::set_zones_handler(nullptr);
+    net::set_zone_label_handler(nullptr);
+}

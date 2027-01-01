@@ -476,6 +476,8 @@ static rules_handler g_rules_handler;
 void set_rules_handler(rules_handler handler) { g_rules_handler = handler; }
 static zones_handler g_zones_handler;
 void set_zones_handler(zones_handler handler) { g_zones_handler = handler; }
+static zones_handler g_zone_label_handler;
+void set_zone_label_handler(zones_handler handler) { g_zone_label_handler = handler; }
 bool send_chat(const void *body, int body_len) {
     if (!g_my_id || body_len > otp::MAX_BODY) return false;
     send_msg(otp::CHAT_SEND, body, body_len);
@@ -1664,6 +1666,9 @@ void poll(double now) {
             break;
         case otp::ZONES:
             if (g_my_id && g_zones_handler) g_zones_handler(body, body_len);
+            break;
+        case otp::ZONE_LABEL:
+            if (g_my_id && g_zone_label_handler) g_zone_label_handler(body, body_len);
             break;
         case otp::RAYCAST: on_raycast(body, body_len); break;
         case otp::RAY_ANSWER: on_ray_answer(body, body_len); break;

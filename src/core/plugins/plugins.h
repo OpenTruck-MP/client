@@ -5,6 +5,6 @@
 
 void cplugins_init(const ot_host *host);  // ot_core_init, after ui_init
 void cplugins_frame(const ot_state *s);   // every ot_core_frame: net session changes, downloads, timers, events
-void hud_notice(const char *text, double seconds);  // our own message at the top of the screen, looks like a plugin's toast
+void hud_notice(const char *text, double seconds, bool warn = true);  // our own message at the top of the screen, looks like a plugin's toast
 void cplugins_shutdown();                 // ot_core_shutdown: onUnload, close every VM
 void cplugins_cmd(const char *args);      // `plugins [list|accept|decline|reload|forget]`

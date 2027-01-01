@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "../src/core/ui/poly_clip.h"
+#include "../src/core/ui/zone_label.h"
 #include "../src/core/ui/zones_state.h"
 
 static int fails;
@@ -80,6 +81,24 @@ int main() {
     hall.corners = 6, hall.x = hall.z = 50, hall.r = 71;
     memcpy(hall.corner, spots, sizeof spots);
     check(hall.holds(90, 10, 0) && hall.holds(10, 90, 0) && !hall.holds(60, 60, 0) && !hall.holds(21, 60, 0) && hall.holds(21, 60, 2) && !hall.holds(200, 10, 2), "inside a zone with corners");
+
+    zone_label_state sign;
+    auto label = [&](const char *text, double now, int limit = 0, uint8_t flags = 0, int cut = 0) {
+        std::string body;
+        put(body, otp::zone_label_head{flags, (uint8_t)limit, (uint8_t)strlen(text)});
+        body += text;
+        return sign.take((const uint8_t *)body.data(), (int)body.size() - cut, now);
+    };
+    check(!label("", 0) && label("Dallas City", 1, 60, otp::ZF_GHOST) && !strcmp(sign.shown, "Dallas City, 60 km/h (37 mph), no collisions"), "a label with its limit and ghosts");
+    check(!label("Dallas City", 6, 60, otp::ZF_GHOST), "the repeats aren't shown");
+    check(!label("", 7) && !label("Dallas City", 8, 60, otp::ZF_GHOST), "out and in again right away: not shown");
+    check(!label("", 40) && label("Dallas City", 41, 60, otp::ZF_GHOST), "a while later it is");
+    check(label("Port", 42) && !strcmp(sign.shown, "Port") && label("Dallas City", 43), "from one zone into another");
+    check(!label("Yard", 50, 0, 0, 1) && !label(std::string(49, 'x').c_str(), 50) && !strcmp(sign.shown, "Dallas City"), "cut off or too long: ignored");
+    check(label("a\n%s", 51, 7) && !strcmp(sign.shown, "a %s"), "odd letters and a wrong limit");
+    check(label(std::string(48, 'x').c_str(), 52, 200, otp::ZF_GHOST) && strstr(sign.shown, "x, 200 km/h (124 mph), no collisions"), "the longest one fits");
+    sign.clear();
+    check(label("Port", 53) && !label("Port", 54), "another server shows its own");
 
     std::vector<point> box = {{0, 0}, {10, 0}, {10, 10}, {0, 10}};
     cut_shape(box, [](const point &p) { return p.x - 4; });

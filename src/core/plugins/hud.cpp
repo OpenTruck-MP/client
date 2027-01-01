@@ -226,4 +226,4 @@ void hud_shutdown() {
 }
 }  // namespace cplug
 
-void hud_notice(const char *text, double seconds) { cplug::hud_toast("opentruck", text, seconds, cplug::HK_WARN); }
+void hud_notice(const char *text, double seconds, bool warn) { cplug::hud_toast("opentruck", text, seconds, warn ? cplug::HK_WARN : cplug::HK_INFO); }
