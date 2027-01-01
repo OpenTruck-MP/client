@@ -25,7 +25,7 @@
 //                  remote | remote mode rv|clone   (how network remotes are shown, with trailers in rv; default rv: command > server --remote > config.ini; clone is marked for removal)
 //                  traffic [dump] | traffic off|on|local|mode | traffic remote | traffic net on|off   (AI traffic: dump the game's
 //                  cars; hold g_traffic at 0 / give it back; the owner's cars; sending, docs/09)
-//                  job status | job cancel | job get <src_city> <dst_city> [tp] | job take <src_co> <src_city> <dst_co> <dst_city> [cargo|-] [trailer|-] [tp]
+//                  job status | job cancel [yes] | job get <src_city> <dst_city> [tp] | job take <src_co> <src_city> <dst_co> <dst_city> [cargo|-] [trailer|-] [tp]
 //                                                                         (put a job into the game via the convoy take path, docs/11)
 //                  damage | repair [truck|trailer|cargo|all] [fixable]   (wear of truck, trailer chain, cargo; repair zeroes it, docs/12)
 //                  fatigue | fatigue <min> | fatigue break <min> | fatigue reset | fatigue hold [min]|off | fatigue [break] sim on|off

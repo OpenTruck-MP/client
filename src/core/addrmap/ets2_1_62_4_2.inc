@@ -64,6 +64,7 @@
 { 0x1405c9880, 0x1405c71e0 },  // code sig 0+24 | code sig 0+24 | code sig 0+24
 { 0x1405df3e0, 0x1405dce30 },  // code no unique signature; callers 9/10 | code sig 0+24 | code sig 0+24
 { 0x1405e1290, 0x1405ded70 },  // code sig 0+24 | code sig 0+24 | code sig 0+24
+{ 0x1406036c0, 0x1406015d0 },  // code sig 0+24, job cancel (world/job_cancel.cpp)
 { 0x140620cf0, 0x14061f150 },  // code sig 0+24 | code sig 0+24 | code sig 0+24
 { 0x14062d8d0, 0x14125af30 },  // code no unique signature; callers 4/4 | code sig 0+24 | code sig 0+24
 { 0x14062f940, 0x14125cf70 },  // code sig 0+24 | code sig 0+24 | code sig 0+24

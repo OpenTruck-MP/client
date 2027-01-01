@@ -68,6 +68,7 @@
 { 0x1405c9880, 0x1405c8550 },  // code sig 0+24
 { 0x1405df3e0, 0x1405de1e0 },  // code sig 0+24
 { 0x1405e1290, 0x1405e0090 },  // code sig 0+24
+{ 0x1406036c0, 0x140602520 },  // code sig 0+24, job cancel (world/job_cancel.cpp)
 { 0x140620cf0, 0x14061fb50 },  // code sig 0+24
 { 0x14062c150, 0x14062afb0 },  // code sig 0+24
 { 0x14062d8d0, 0x14062c730 },  // code sig 0+24

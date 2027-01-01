@@ -247,7 +247,7 @@ static void cmd_help() {
         "gps | gps to <x> <z> | gps add ... | gps mark | gps clear | damage | repair [truck|trailer|cargo|all] [fixable]",
         "rules | money | money add <n> | money set <n> | trace <file>|off",
         "fatigue | fatigue <min> | fatigue break <min> | fatigue reset | fatigue hold [min]|off | fatigue [break] sim on|off",
-        "job status | job cancel | job get <src_city> <dst_city> | job take ... | move [m] | tp <user>|at <x> <y> <z> [heading]|cancel | users | traffic [dump|off|on|local|net on|off]",
+        "job status | job cancel [yes] | job get <src_city> <dst_city> | job take ... | move [m] | tp <user>|at <x> <y> <z> [heading]|cancel | users | traffic [dump|off|on|local|net on|off]",
         "nametags on|off | cam ... | model spawn|list|despawn ... | roadevents ... | watch on|off",
         "chat <text> | chat say <text> | chat clear | chat key <key|off>",
         "test: status | shot [name] [scale] [png|jpg] | shot at <me|id|name> [m] | input set|pulse|release|status|list | quit",

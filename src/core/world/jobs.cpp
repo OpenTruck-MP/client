@@ -855,7 +855,7 @@ void jobs_cmd(const char *line, const ot_state *s) {
         return;
     }
     if (!strcmp(args[0], "cancel")) {
-        job_cancel(g_host);
+        job_cancel(g_host, count >= 2 && !strcmp(args[1], "yes"));
         return;
     }
     if (!strcmp(args[0], "where")) {
@@ -944,7 +944,7 @@ void jobs_cmd(const char *line, const ot_state *s) {
         }
         job_info_free(&info);
     } else {
-        g_host->log("[core] job: usage: job status | job cancel | job where [n] | job dump [file] |job get <src_city|here> <dst_city> [tp] | "
+        g_host->log("[core] job: usage: job status | job cancel [yes] | job where [n] | job dump [file] |job get <src_city|here> <dst_city> [tp] | "
                     "job take <src_co> <src_city> <dst_co> <dst_city> [cargo|-] [trailer_def|-] [tp]");
     }
 }
