@@ -13,7 +13,7 @@ constexpr uint64_t ECONOMY_PTR = 0x14304fd20;
 // job.cancelled and tidies up. 1 = what the "cancel job" button passes, 0 = a job screen replacing the old job.
 constexpr uint64_t FN_JOB_CANCEL = 0x1412e26d0;
 constexpr size_t PLAYER = 0x18, PLAYER_TRUCK_JOB = 0x28, PLAYER_BUS_JOB = 0x30, PLAYER_CAR_JOB = 0x38;
-constexpr size_t JOB_ONLINE_ID = 0x1a0;  // player_job.online_job_id, 0 = not a World of Trucks contract
+constexpr size_t JOB_ONLINE_ID = 0x1a0;  // player_job.online_job_id, u64, all ones = not a World of Trucks contract
 
 // Its first bytes, the same in every build we have: a build whose table row is wrong gets a message, not a jump into the middle
 // of something else.
@@ -39,7 +39,7 @@ void job_cancel(const ot_host *host) {
             host->log("[core] job cancel: you're not on a job");
             return;
         }
-        if (truck_job && *(uint64_t *)(truck_job + JOB_ONLINE_ID)) {
+        if (truck_job && *(uint64_t *)(truck_job + JOB_ONLINE_ID) != ~0ull) {
             host->log("[core] job cancel: this is a World of Trucks contract, cancel it in the game");
             return;
         }
