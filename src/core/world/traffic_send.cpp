@@ -95,6 +95,8 @@ static bool g_was_owner, g_cleared;  // g_was_owner: we were sending last frame
 static double g_next_state, g_next_creates;
 static int g_lane_tick;
 static bool g_paused;
+static double g_paused_at;
+constexpr double PAUSE_HOLD = 0.3;  // s: no standing cars yet, the others' copies roll on meanwhile (tplay EXTRAPOLATE_MS)
 // Cars another player took while we were paused: the game isn't asked to despawn while its world stands still
 static struct { void *vehicle; uint32_t game_id; } g_taken[MAX_CARS];
 static int g_taken_count;
@@ -346,6 +348,7 @@ static void destroy_taken() {
 
 // ---- entry points ----
 void traffic_send_frame(const ot_state *s, bool joined, bool own_traffic) {
+    if (s->paused && !g_paused) g_paused_at = s->time_s;
     g_paused = s->paused != 0;
     if (!g_paused) destroy_taken();
     // We send our cars as the single traffic owner, or under --traffic shared whenever our own traffic runs
@@ -360,7 +363,7 @@ void traffic_send_frame(const ot_state *s, bool joined, bool own_traffic) {
         forget_sent(shared && joined);  // single owner: the server already told everyone
     }
     g_was_owner = owner;
-    bool sends = !g_paused || (net::traffic_handover_pause() && traffic_handover_enabled());
+    bool sends = !g_paused || (net::traffic_handover_pause() && traffic_handover_enabled() && s->time_s - g_paused_at >= PAUSE_HOLD);
     if (owner && sends && s->time_s >= g_next_state) {
         g_next_state += STATE_PERIOD;  // (from now would add a frame to every gap)
         if (g_next_state <= s->time_s || g_next_state > s->time_s + STATE_PERIOD) g_next_state = s->time_s + STATE_PERIOD;
