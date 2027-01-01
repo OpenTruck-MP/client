@@ -413,7 +413,7 @@ static void row_detour(void *arg1, void *arg2, int64_t *row) {
     static char tagged[512];
     __try {
         uint8_t *offer = row ? (uint8_t *)row[ROW_OFFER] : nullptr;
-        if (offer && !row[ROW_3] && is_marked(offer)) {
+        if (!row[ROW_3] && jobs_from_server(offer)) {
             uint8_t *cargo = *(uint8_t **)(offer + OF_CARGO);
             const char *original = cargo ? *(const char **)(cargo + CARGO_NAME + STR_DATA) : nullptr;
             if (original) {
@@ -542,25 +542,28 @@ struct server_job {
     bool used;
     net::job_msg msg;
     uint8_t *offer;  // applied offer, null until then
+    void *cargo;     // what it carries, and where to: the game refills a company's offers now and then and uses the memory again
+    char target[32];
 };
 static server_job g_server_jobs[SERVER_JOB_MAX];
+static server_job *server_job_of(void *offer) {  // null: none of ours, or not any more
+    if (!offer) return nullptr;
+    for (auto &job : g_server_jobs) {
+        if (!job.used || job.offer != offer) continue;
+        __try {
+            const char *to = offer_target(job.offer);
+            if (*(void **)(job.offer + OF_CARGO) == job.cargo && to && !strcmp(to, job.target)) return &job;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+    }
+    return nullptr;
+}
 static uint32_t offer_pay(void *offer) {
-    for (auto &job : g_server_jobs)
-        if (job.used && job.offer == offer) return job.msg.pay;
-    return 0;
+    server_job *job = server_job_of(offer);
+    return job ? job->msg.pay : 0;
 }
+bool jobs_from_server(void *offer) { return offer && (server_job_of(offer) || is_marked(offer)); }
 
-bool jobs_from_server(void *offer) {
-    if (!offer) return false;
-    for (auto &job : g_server_jobs)  // all of them, the marks have less room
-        if (job.used && job.offer == offer) return true;
-    return is_marked(offer);
-}
-
-static void unmark_offer(void *offer) {
-    for (int i = 0; i < MARK_MAX; i++)
-        if (g_marked[i] == offer) g_marked[i] = nullptr;
-}
 static bool company_pos(uint8_t *company, double *x, double *z) {
     __try {
         uint8_t *item = *(uint8_t **)(company + CO_ITEM);
@@ -607,7 +610,7 @@ static double km_per_metre(uint8_t *company) {
         for (size_t i = 0; i < offer_count && count < 64; i++) {
             uint8_t *offer = offers[i];
             uint16_t km = offer ? *(uint16_t *)(offer + OF_DIST) : 0;
-            if (!offer || is_marked(offer) || !km || km == DIST_PLACEHOLDER) continue;
+            if (!offer || jobs_from_server(offer) || !km || km == DIST_PLACEHOLDER) continue;
             uint8_t *target = target_company(offer_target(offer));
             double metres = target ? straight_metres(company, target) : -1;
             if (metres > 100) ratios[count++] = km / metres;
@@ -648,7 +651,7 @@ static void cmd_offers(char args[8][64], int count) {
             double metres = target_co ? straight_metres(company, target_co) : -1;
             uint16_t km = *(uint16_t *)(offer + OF_DIST);
             g_host->log("[core]   [%zu] %-28s %5u km, straight %8.0f m, ratio %.4f%s", i, target ? target : "?", km, metres,
-                        metres > 0 ? km / metres : 0.0, is_marked(offer) ? "  [SERVER JOB]" : "");
+                        metres > 0 ? km / metres : 0.0, jobs_from_server(offer) ? "  [SERVER JOB]" : "");
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_host->log("[core] job offers: read faulted");
@@ -701,9 +704,11 @@ static void apply_server_job(server_job &job) {
     }
     row_hook_on();
     if (job.offer && offer_matches(company, job.offer, cargo, target)) {  // already in
-        mark_offer(job.offer);
         return;
     }
+    job.offer = nullptr;
+    job.cargo = cargo;
+    strcpy(job.target, target);
 
     uint8_t *offer = nullptr;
     __try {
@@ -722,14 +727,13 @@ static void apply_server_job(server_job &job) {
         }
         if (offer) {
             job.offer = offer;
-            mark_offer(offer);
             g_host->log("[core] server job #%u: found %s %s -> %s already in the market", msg.id, cargo_name, src, target);
             return;
         }
         // the cheat worker rewrites offer [0]: put an offer there that isn't one of ours
         size_t free_index = offer_count;
         for (size_t i = 0; i < offer_count && free_index == offer_count; i++)
-            if (offers[i] && !is_marked(offers[i])) free_index = i;
+            if (offers[i] && !jobs_from_server(offers[i])) free_index = i;
         if (free_index == offer_count) {
             g_host->log("[core] server job #%u: no free offer slot at %s", msg.id, src);
             return;
@@ -761,7 +765,6 @@ static void apply_server_job(server_job &job) {
                 double km = metres * ratio;
                 *(uint16_t *)(offer + OF_DIST) = (uint16_t)(km < 1 ? 1 : km > 65000 ? 65000 : km);
             }
-            mark_offer(offer);
             char what[48];
             snprintf(what, sizeof what, "server job #%u", msg.id);
             log_offer(what, offer);
@@ -801,7 +804,6 @@ static void on_job_post(const net::job_msg &msg) {
 static void on_job_remove(uint32_t id) {
     for (auto &job : g_server_jobs)
         if (job.used && (!id || job.msg.id == id)) {
-            if (job.offer) unmark_offer(job.offer);
             g_host->log("[core] server job #%u removed (its offer stays in the market, untagged)", job.msg.id);
             job = {};
         }
