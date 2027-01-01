@@ -33,6 +33,7 @@ int main(int argc, char **argv) {
     int good = 0;
     for (double end = start + atof(argv[4]); now_s() < end && good < 2; Sleep(5)) {
         net::poll(now_s());
+        if (net::old_server() && net::trust_server()) net::join_again(now_s());
         uint16_t ids[8];
         if (send || net::remotes(ids, 8) < 1) continue;
         good = 0;

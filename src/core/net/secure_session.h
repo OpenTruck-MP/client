@@ -11,12 +11,14 @@ enum trouble : uint8_t {
     NONE,
     OTHER_KEY,  // the server at this address showed another key than the last times
     OLD_LOGIN,  // it only offers the old login now, but did the secure one before
+    OLD_SERVER, // it only offers the old login, and the player wasn't asked about it yet
 };
 
 void load_known(const char *path);  // known_servers.txt, without one they are only remembered until the core unloads
 void begin(const char *host, uint16_t port);  // connect(): another server
 void restart();                     // log in again from the start, with new session keys
-bool known();                       // we have a key for this server: never take the old login from it
+bool known();                       // we have a key for this server
+bool old_login_ok();                // the player said yes to the old login on this server, and it never did the secure one
 
 int join_tail(uint8_t *out);        // the secure_join for a JOIN. 0 = no random source
 // Remember the JOIN body as we sent it (both sides sign it).
@@ -29,7 +31,7 @@ bool password_ready(const uint8_t secret_key[64], const uint8_t public_key[32], 
 bool password_trouble();            // it asks for a kind of key we don't make, or this PC has no memory for it
 void password_worked();             // we're in: remember it, if the player wants that
 const uint8_t *auth(int *len);      // to send it again, null = we aren't that far
-void on_old_welcome();              // a WELCOME without a seal although known(): ignored, but maybe the player should know
+void on_old_welcome();              // a WELCOME without a seal although not old_login_ok(): ignored, but the player may have to say something
 
 // The length without the seal, 0 = not from our server (or half of a SPLIT, *half). `packet` holds MAX_PACKET.
 int open(uint8_t *packet, int len, bool *half);

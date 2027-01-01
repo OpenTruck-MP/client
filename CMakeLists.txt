@@ -171,6 +171,9 @@ target_link_libraries(long_list PRIVATE ws2_32 monocypher)
 add_executable(secure_client test/secure_client.cpp src/core/net/net.cpp src/core/net/secure_session.cpp src/core/net/server_password.cpp src/core/net/srv.cpp src/core/net/keyfile.cpp)
 target_link_libraries(secure_client PRIVATE ws2_32 monocypher)
 target_compile_definitions(secure_client PRIVATE OT_SRV_TEST)
+# A bad server with the secure login wants another server's challenge signed: relay_selftest.exe <empty scratch dir>
+add_executable(relay_selftest test/relay_selftest.cpp src/core/net/net.cpp src/core/net/secure_session.cpp src/core/net/server_password.cpp src/core/net/srv.cpp src/core/net/keyfile.cpp)
+target_link_libraries(relay_selftest PRIVATE ws2_32 monocypher)
 # The recovery code, with test/recovery_client_test.py
 add_executable(recovery_client test/recovery_client.cpp src/core/net/identity.cpp src/core/net/device_key.cpp src/core/net/recovery_key.cpp src/core/net/net.cpp src/core/net/secure_session.cpp src/core/net/server_password.cpp src/core/net/srv.cpp src/core/net/keyfile.cpp)
 target_link_libraries(recovery_client PRIVATE ws2_32 monocypher shell32)

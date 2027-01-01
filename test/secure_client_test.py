@@ -75,11 +75,17 @@ def test_old_server():
     if not old_server:
         return
     a = start(43221, "o1", old_server)
+    got = join(43221, "bob", 4)
+    check(not got[0] and got[3] and "this is an old server" in got[4], "a server from before: the client asks the player first", got[4])
+    check(not re.search(r"'secure' key [0-9a-f]{16}", text("o1/server.log")), "and doesn't sign anything")
+    got = join(43221, "bob", 7, "trust")
+    check(got[0] and got[1] == 1 and got[2] == "-" and "key" in text("o1/server.log"), "the player says yes: the old login works", got[4])
     got = join(43221, "bob")
-    check(got[0] and got[1] == 1 and got[2] == "-" and "key" in text("o1/server.log"), "a server from before: the old login works", got[4])
+    check(got[0] and not got[3] and "127.0.0.1:43221 old" in text("bob.known"), "and isn't asked again", got[4])
     stop(a)
     a = start(43221, "o2")
     check(join(43221, "bob")[2] != "-", "once it's updated the client uses the new login")
+    check("old\n" not in text("bob.known").split("fine.\n")[-1], "and forgets the yes")
     stop(a)
     a = start(43221, "o3", old_server)
     got = join(43221, "bob", 7)
@@ -245,6 +251,8 @@ def test_password_old_login():
     s.bind(("127.0.0.1", 43229))
     s.settimeout(0.05)
     out = []
+    with open(os.path.join(folder, "ida.known"), "w") as f:
+        f.write("127.0.0.1:43229 old\n")
     t = threading.Thread(target=lambda: out.append(join(43229, "ida", 4, "password", "secret")))
     t.start()
     while t.is_alive():
@@ -267,7 +275,7 @@ def test_password_cheap():
     def cheap(packet, up):
         if not up and packet[3] == 0x44:
             at = packet.find(struct.pack("<I", 65536))
-            return [packet[:at] + struct.pack("<I", 8) + packet[at + 4:]] if at > 0 else [packet]
+            return [packet[:at] + struct.pack("<I", 32768) + packet[at + 4:]] if at > 0 else [packet]
         return [packet]
     Between(43231, 43230, cheap)
     got = join(43231, "jan", 4, "password", "abc")

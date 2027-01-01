@@ -52,7 +52,7 @@ static bool unprotect(const char *digits, std::string *text) {
     size_t len = strlen(digits);
     if (!len || len % 2) return false;
     std::vector<uint8_t> blob(len / 2);
-    if (!hex::decode_strict(digits, blob.size(), blob.data())) return false;
+    if (!hex::decode(digits, blob.size(), blob.data())) return false;
     DATA_BLOB in = {(DWORD)blob.size(), blob.data()}, extra = purpose(), out = {};
     if (!CryptUnprotectData(&in, nullptr, &extra, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return false;
     text->assign((const char *)out.pbData, out.cbData);

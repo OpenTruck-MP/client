@@ -179,7 +179,8 @@ void autoconnect_tick(double now) {
     if (!in_game || g_auto_paused || now < g_auto_next_try) return;
     uint8_t refused = net::refused();
     if (refused == net::REFUSED_UNTRUSTED) {
-        g_host->log("[core] auto: not joining, %s isn't the server we know; auto-connect paused until `net trust`", srv::address(g_config.host, g_config.port).c_str());
+        g_host->log("[core] auto: not joining, %s %s; auto-connect paused until `net trust`", srv::address(g_config.host, g_config.port).c_str(),
+                    net::old_server() ? "is an old server" : "isn't the server we know");
         g_auto_paused = true;
         return;
     }

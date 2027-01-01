@@ -12,6 +12,7 @@ struct server_info {
     uint8_t game;   // games::id_t, ATS when it doesn't say
     uint8_t flags;  // otp::info_flags
     uint8_t mode;   // otp::server_mode
+    bool old;       // no secure login (shared/secure.h): an old server
     char desc[otp::MAX_DESCRIPTION + 1];
 };
 
@@ -28,12 +29,16 @@ inline int letter_len(const uint8_t *at, const uint8_t *end) {
 // `at` = right after the name. Older servers stop somewhere on the way, the rest stays 0.
 inline server_info read_info(const uint8_t *at, int len) {
     server_info out = {};
+    out.old = true;
     out.game = len > 0 ? at[0] : (uint8_t)games::ATS;
     if (len < 4) return out;
     out.flags = at[1];
     out.mode = at[2] <= otp::SM_ROLEPLAY ? at[2] : (uint8_t)otp::SM_NONE;
     int desc_len = at[3], n = 0;
     if (desc_len > otp::MAX_DESCRIPTION || desc_len > len - 4) return out;
+    uint32_t more = 0;
+    if (len - 4 - desc_len >= (int)sizeof more) memcpy(&more, at + 4 + desc_len, sizeof more);
+    out.old = !(more & otp::IM_SECURE);
     for (const uint8_t *p = at + 4, *end = p + desc_len; p < end;) {
         int letter = letter_len(p, end);
         if (!letter) {

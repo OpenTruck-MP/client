@@ -28,7 +28,7 @@ void cancel::abort() {
 }
 
 static bool release_key(uint8_t public_key[32]) {
-    return strlen(OT_UPDATE_PUBKEY) == 64 && hex::decode_strict(OT_UPDATE_PUBKEY, 32, public_key);
+    return strlen(OT_UPDATE_PUBKEY) == 64 && hex::decode(OT_UPDATE_PUBKEY, 32, public_key);
 }
 bool have_release_key() {
     uint8_t public_key[32];
@@ -224,7 +224,7 @@ bool parse(const std::string &text, manifest *out, char *err, size_t err_size) {
         snprintf(err, err_size, "no release key built in");
         return false;
     }
-    if (text.size() < sig_at + 4 + 128 || !hex::decode_strict(text.c_str() + sig_at + 4, 64, signature)) {
+    if (text.size() < sig_at + 4 + 128 || !hex::decode(text.c_str() + sig_at + 4, 64, signature)) {
         snprintf(err, err_size, "bad signature line");
         return false;
     }
@@ -268,7 +268,7 @@ bool parse(const std::string &text, manifest *out, char *err, size_t err_size) {
             char sha_hex[80];
             unsigned long long size;
             if (sscanf(line + 5, "%31s %79s %llu %255s", entry.name, sha_hex, &size, entry.path) != 4 || strlen(sha_hex) != 64 ||
-                !hex::decode_strict(sha_hex, 32, entry.sha256) || !size || size > MAX_FILE || !relative_path_ok(entry.path) ||
+                !hex::decode(sha_hex, 32, entry.sha256) || !size || size > MAX_FILE || !relative_path_ok(entry.path) ||
                 (strcmp(entry.name, "opentruck.dll") && strcmp(entry.name, "opentruck_core.dll"))) {
                 snprintf(err, err_size, "bad file line '%.60s'", line);
                 return false;
@@ -311,7 +311,7 @@ void remember_serial(const char *data_dir, const manifest &release) {
 static bool is_release_core(const std::string &data, const char *release_core) {
     uint8_t want[32], got[32];
     sha256(data.data(), data.size(), got);
-    return strlen(release_core) == 64 && hex::decode_strict(release_core, 32, want) && !memcmp(want, got, 32);
+    return strlen(release_core) == 64 && hex::decode(release_core, 32, want) && !memcmp(want, got, 32);
 }
 
 staged_result install_next(const char *data_dir, const char *release_core, char *text, size_t text_size) {

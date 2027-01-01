@@ -44,6 +44,7 @@ struct menu_snapshot {
     uint16_t port;
     char name[otp::MAX_NAME + 1];
     bool untrusted;               // stopped: not the server we know
+    bool old_server;              // stopped: only has the old login, ask once
     bool wants_password;          // stopped: `question` is what it said
     net::password_question question;
     uint8_t recovery_state;       // otp::RS_*, what the server says about our recovery code
@@ -83,6 +84,7 @@ void menu_frame(const ot_state *s) {
         snprintf(snap.name, sizeof snap.name, "%s", session.name);
     }
     snap.untrusted = net::untrusted();
+    snap.old_server = net::old_server();
     snap.wants_password = net::wants_password(&snap.question);
     snap.recovery_state = net::recovery_state();
     snap.tick = GetTickCount64();
@@ -543,6 +545,7 @@ static bool card_tags(ImDrawList *draw, ImVec2 pos, float max_w, const servers::
     };
     const tag tags[] = {
         {servers::mode_name(info.mode), info.mode != otp::SM_NONE, ui_col::ACCENT_HI},
+        {"Old server", info.old, ui_col::WARN},
         {"Password", (info.flags & otp::IF_PASSWORD) != 0, ui_col::BAD},
         {"Allowlist", (info.flags & otp::IF_ALLOWLIST) != 0, ui_col::BAD},
         {"AI traffic", (info.flags & otp::IF_TRAFFIC) != 0, ui_col::MUTED},
@@ -769,6 +772,9 @@ static void page_servers(const menu_snapshot &snap) {
     } else if (snap.active) {
         banner(ui_col::WARN, ui_icon::REFRESH, "Connecting...", snap.status, 110, "Cancel", BUTTON_GHOST, &clicked);
         if (clicked) ui_post_command("net disconnect");
+    } else if (snap.old_server) {
+        banner(ui_col::WARN, ui_icon::INFO, "Old server", "Its login is less safe. Only join if you know the host.", 110, "Join anyway", BUTTON_ACCENT, &clicked);
+        if (clicked) ui_post_command("net trust");
     } else if (snap.untrusted) {
         banner(ui_col::BAD, ui_icon::INFO, "This may not be the server you know", "Its key changed or is missing. Ask the host if that's right before you trust it.", 110,
                "Trust it", BUTTON_DANGER, &clicked);

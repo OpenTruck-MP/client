@@ -49,7 +49,7 @@ static bool unprotect(const char *blob_hex, uint8_t seed[32], kind what) {
     size_t digits = strlen(blob_hex);
     if (!digits || digits % 2 || digits > 4000) return false;
     std::string blob(digits / 2, 0);
-    if (!hex::decode_strict(blob_hex, blob.size(), (uint8_t *)&blob[0])) return false;
+    if (!hex::decode(blob_hex, blob.size(), (uint8_t *)&blob[0])) return false;
     DATA_BLOB in = {(DWORD)blob.size(), (BYTE *)&blob[0]}, extra = purpose(what), out = {};
     if (!CryptUnprotectData(&in, nullptr, &extra, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return false;
     bool ok = out.cbData == 32;
@@ -70,7 +70,7 @@ result read(const wchar_t *path, uint8_t seed[32], bool *plain, char key_id[17],
     while (fgets(line, sizeof line, in)) {
         line[strcspn(line, "\r\n")] = 0;
         if (first && what == PLAYER && strspn(line, "0123456789abcdefABCDEF") == 64 && strspn(line + 64, " \t") == strlen(line + 64) &&
-            hex::decode_strict(line, 32, seed)) {
+            hex::decode(line, 32, seed)) {
             if (plain) *plain = true;
             got = OK;
             break;

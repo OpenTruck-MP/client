@@ -74,12 +74,17 @@ static void cmd_net(const ot_state *s, const char *args) {
         g_auto_session = false;
         if (g_config.autoconnect && g_config.host[0])
             g_host->log("[core] net: auto-connect paused (`net connect` or `config reload` resumes it)");
-    } else if (count >= 1 && !strcmp(verb, "trust")) {  // the server has another key than before, and that's fine
-        if (net::trust_server()) {
+    } else if (count >= 1 && !strcmp(verb, "trust")) {  // the server has another key than before or is an old one, and that's fine
+        bool old = net::old_server(), trusted = net::trust_server();
+        if (trusted && old) {
+            g_auto_paused = false;
+            g_host->log("[core] net: ok, the old login is fine on this server");
+            net::join_again(s->time_s);
+        } else if (trusted) {
             g_auto_paused = false;
             g_host->log("[core] net: ok, join it again");
         } else {
-            g_host->log("[core] net: nothing to trust, no server had another key than before");
+            g_host->log("[core] net: nothing to trust, no server had another key than before or the old login");
         }
     } else if (count >= 1 && !strcmp(verb, "info")) {  // info [host] [port]
         const char *host = count >= 2 ? arg1 : g_config.host;

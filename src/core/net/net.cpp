@@ -1164,8 +1164,16 @@ bool active() { return g_socket != INVALID_SOCKET; }
 uint16_t my_id() { return g_my_id; }
 bool roster_ready(double now) { return g_my_id && g_welcome_time && now - g_welcome_time >= 1.0; }
 
-// The server isn't who we know from before: stay off until the player says so (`net trust`).
+// The server isn't who we know from before, or an old one: stay off until the player says so (`net trust`).
 static void stop_untrusted() {
+    if (secure_session::problem() == secure_session::OLD_SERVER) {
+        snprintf(g_last_error, sizeof g_last_error, "this is an old server");
+        g_log("[net] this is an old server, it only has the login from before. A bad host could use that to be you on other old servers. "
+              "`net trust` and join again if you know the host");
+        disconnect(false);
+        g_refuse_reason = REFUSED_UNTRUSTED;
+        return;
+    }
     bool key = secure_session::problem() == secure_session::OTHER_KEY;
     snprintf(g_last_error, sizeof g_last_error, "%s", key ? "this server has another key than last time" : "this server only offers the old login now");
     g_log("[net] %s; not joining. If the host changed something, `net trust` and join again. If not, it may be somebody else's server",
@@ -1208,6 +1216,11 @@ bool trust_server() {
     return true;
 }
 bool untrusted() { return g_refuse_reason == REFUSED_UNTRUSTED && secure_session::problem() != secure_session::NONE; }
+bool old_server() { return untrusted() && secure_session::problem() == secure_session::OLD_SERVER; }
+bool join_again(double now) {
+    std::string host = g_session.host, name = g_session.name;  // connect() writes over them
+    return !host.empty() && connect(host.c_str(), g_session.port, name.c_str(), 0, now);
+}
 bool secure_with(char id[33]) {
     secure_session::server_id(id);
     return id[0] != 0;
@@ -1238,10 +1251,10 @@ static int take_packet(uint8_t *packet, int len, double now) {
     }
     case otp::WELCOME:
         if (waiting) return 0;
-        if (!secure_session::known()) return len;  // a server from before the secure login
+        if (secure_session::old_login_ok() || (!g_have_key && !secure_session::known())) return len;  // without a key there's nothing to sign
         // Anybody on the way could have sent this. Go on trying, and only tell the player when nothing better comes
         secure_session::on_old_welcome();
-        if (g_join_tries >= 5) stop_untrusted();
+        if (g_join_tries >= (secure_session::known() ? 5 : 3)) stop_untrusted();
         return 0;
     case otp::REFUSE: return waiting ? 0 : len;
     default: return 0;
@@ -1458,7 +1471,8 @@ void poll(double now) {
             }
             break;
         case otp::AUTH_CHALLENGE: {
-            if (!g_have_key || !g_my_id) break;
+            // Only where the old login is fine, never in a secure session: it could be another server's challenge, and we'd let this one in there
+            if (!g_have_key || !g_my_id || !secure_session::old_login_ok()) break;
             if (body_len == otp::AUTH_CHALLENGE_SIZE + otp::AUTH_SALT_SIZE) {  // everybody on the way could guess the password from that proof
                 stop_with("this server asks for its password with the old login, which isn't safe");
                 return;

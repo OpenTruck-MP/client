@@ -49,6 +49,7 @@ const char *remote_name(uint16_t id) {
     }
 }
 bool removed(removal *) { return false; }
+bool old_server() { return !g_connected && getenv("OT_PREVIEW_OLD_SERVER"); }
 bool untrusted() { return !g_connected && getenv("OT_PREVIEW_UNTRUSTED"); }
 bool wants_password(password_question *out) {
     const char *said = getenv("OT_PREVIEW_PASSWORD");

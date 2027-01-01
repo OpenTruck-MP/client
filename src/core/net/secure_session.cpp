@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,7 @@ struct known_server {
 };
 static std::string g_path;
 static std::vector<known_server> g_known;
+static std::vector<std::string> g_old;  // addresses where the player is fine with the old login
 static std::string g_address;
 
 static bool g_have_keys, g_have_master, g_sealed;
@@ -46,15 +48,18 @@ static known_server *find(const std::string &address) {
         if (server.address == address) return &server;
     return nullptr;
 }
+static bool in_old(const std::string &address) { return std::find(g_old.begin(), g_old.end(), address) != g_old.end(); }
 void load_known(const char *path) {
     g_path = path;
     g_known.clear();
+    g_old.clear();
     FILE *in = fopen(path, "r");
     if (!in) return;
     char line[256], address[128], digits[80];
     while (fgets(line, sizeof line, in)) {
         known_server server;
         if (line[0] == '#' || sscanf(line, "%127s %79s", address, digits) != 2) continue;
+        if (!strcmp(digits, "old") && !in_old(address)) g_old.push_back(address);
         if (strlen(digits) != 64 || !hex::decode(digits, 32, server.key) || find(address)) continue;
         server.address = address;
         g_known.push_back(server);
@@ -66,12 +71,15 @@ static void save_known() {
     std::string next = g_path + ".new";
     FILE *out = fopen(next.c_str(), "w");
     if (!out) return;
-    fprintf(out, "# The servers you joined and their keys, so opentruck notices when another one takes their place.\n");
+    fprintf(out, "# The servers you joined and their keys, so opentruck notices when another one takes their place.\n"
+                 "# old = an old server without a key, and you said that's fine.\n");
     for (auto &server : g_known) {
         char digits[65];
         hex::encode(server.key, 32, digits);
         fprintf(out, "%s %s\n", server.address.c_str(), digits);
     }
+    for (auto &address : g_old)
+        if (!find(address)) fprintf(out, "%s old\n", address.c_str());
     bool ok = !ferror(out);
     ok = !fclose(out) && ok;
     if (ok) MoveFileExA(next.c_str(), g_path.c_str(), MOVEFILE_REPLACE_EXISTING);
@@ -85,9 +93,11 @@ static void remember(const uint8_t key[32]) {
         server = &g_known.back();
     }
     memcpy(server->key, key, 32);
+    g_old.erase(std::remove(g_old.begin(), g_old.end(), g_address), g_old.end());  // from now on only the secure login
     save_known();
 }
 bool known() { return find(g_address) != nullptr; }
+bool old_login_ok() { return !g_sealed && !known() && in_old(g_address); }
 
 void restart() {
     crypto_wipe(g_secret, sizeof g_secret);
@@ -199,7 +209,7 @@ const uint8_t *auth(int *len) {
     *len = (int)sizeof g_auth;
     return g_have_master ? g_auth : nullptr;
 }
-void on_old_welcome() { g_problem = OLD_LOGIN; }
+void on_old_welcome() { g_problem = known() ? OLD_LOGIN : OLD_SERVER; }
 
 int open(uint8_t *packet, int len, bool *half) {
     *half = false;
@@ -236,9 +246,10 @@ trouble problem() { return g_problem; }
 void trust() {
     if (g_problem == OTHER_KEY) {
         remember(g_other_key);
-    } else if (g_problem == OLD_LOGIN) {
+    } else if (g_problem == OLD_LOGIN || g_problem == OLD_SERVER) {
         for (size_t i = g_known.size(); i-- > 0;)
             if (g_known[i].address == g_address) g_known.erase(g_known.begin() + i);
+        if (!in_old(g_address)) g_old.push_back(g_address);
         save_known();
     }
     g_problem = NONE;
